@@ -1,0 +1,4 @@
+interface:
+  display_name: "Arepy UI"
+  short_description: "Diseña y depura interfaces de juegos con Arepy UI"
+  default_prompt: "Usa $arepy-ui para revisar los menús, el foco y el estado de esta interfaz."
