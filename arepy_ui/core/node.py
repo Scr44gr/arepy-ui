@@ -24,10 +24,15 @@ class Node:
         style: Optional[Style] = None,
         children: Optional[List["Node"]] = None,
         id: Optional[str] = None,
+        *,
+        debug_role: Optional[str] = None,
+        debug_label: Optional[str] = None,
     ):
         initial_style = style or Style()
 
         self.id = id
+        self.debug_role = debug_role
+        self.debug_label = debug_label
         self._style = initial_style
         self.children: List["Node"] = children or []
         self.parent: Optional["Node"] = None

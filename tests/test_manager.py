@@ -196,6 +196,9 @@ class TestUIManager:
         manager = UIManager.install(mock_world, root=root, config=UIConfig())
 
         mock_world.add_resource.assert_called_once_with(manager)
+        mock_world.register_debug_provider.assert_called_once_with(
+            "ui", manager.debug_snapshot
+        )
         assert mock_world.add_system.call_count == 2
         assert mock_world.add_system.call_args_list[0].args == (
             SystemPipeline.UPDATE,
@@ -1408,3 +1411,21 @@ def test_debug_snapshot_is_bounded_and_does_not_flush_layout(mock_runtime):
     assert snapshot["nodes"][1]["id"] == "status"
     with pytest.raises(ValueError):
         manager.debug_snapshot(max_nodes=-1)
+
+
+def test_debug_ids_include_modals_and_respect_snapshot_limit(mock_runtime):
+    from arepy_ui.manager import UIManager
+
+    manager = UIManager()
+    button = Node(id="close", debug_role="button", debug_label="Close panel")
+    button.on_click = lambda: pytest.fail("inspection dispatched input")
+    manager.set_root(Node(children=[button, Node()]))
+    manager.show_modal(Node(id="close"))
+    partial = manager.debug_snapshot(max_nodes=3)
+    assert partial["truncated"] and not partial["issues"]
+    control = partial["nodes"][1]
+    assert control["role"] == "button" and control["label"] == "Close panel"
+    assert control["clickable"] and control["pickable"]
+    assert manager.debug_snapshot()["issues"] == [
+        {"code": "UI_DUPLICATE_ID", "id": "close", "paths": ["root/0", "modal/0"]}
+    ]

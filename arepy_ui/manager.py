@@ -59,6 +59,7 @@ class UIManager:
 
     def __init__(self, config: Optional[UIConfig] = None):
         self.root: Optional[Node] = None
+        self._profiler = None
         self.animator = Animator()
         self.timers = Timers()
         self.config = config or UIConfig()
@@ -200,6 +201,10 @@ class UIManager:
 
         world.add_system(SystemPipeline.UPDATE, _world_update_system)
         world.add_system(SystemPipeline.RENDER_UI, _world_render_system)
+        register = getattr(world, "register_debug_provider", None)
+        if register is not None:
+            register("ui", manager.debug_snapshot)
+            manager._profiler = getattr(world.get_registry(), "profiler", None)
         return manager
 
     def _ensure_stencil(self):
@@ -639,6 +644,13 @@ class UIManager:
 
     def _recalculate_layout(self):
         """Recalculate UI layout."""
+        if self._profiler is not None and self._profiler.enabled:
+            with self._profiler.scope("ui.layout"):
+                self._layout_tree()
+        else:
+            self._layout_tree()
+
+    def _layout_tree(self):
         if not self.root:
             return
 
@@ -709,6 +721,7 @@ class UIManager:
 
         # Iterate siblings lazily so even a very wide tree respects the limit.
         nodes = []
+        id_paths: dict[str, list[str]] = {}
         stack: list[Iterator[tuple[Node, str]]] = [children(self._modals, "modal")]
         if self.root is not None:
             stack.append(iter([(self.root, "root")]))
@@ -720,11 +733,17 @@ class UIManager:
             if len(nodes) == max_nodes:
                 break
             node, path = item
+            if node.id:
+                id_paths.setdefault(node.id, []).append(path)
             nodes.append(
                 {
                     "path": path,
                     "id": node.id,
                     "type": type(node).__name__,
+                    "role": node.debug_role,
+                    "label": node.debug_label,
+                    "pickable": node.pickable,
+                    "clickable": node.on_click is not None,
                     "rect": [
                         node.computed_x,
                         node.computed_y,
@@ -751,6 +770,10 @@ class UIManager:
             "animations": len(self.animator),
             "timers": len(self.timers),
             "nodes": nodes,
+            "issues": [
+                {"code": "UI_DUPLICATE_ID", "id": key, "paths": paths}
+                for key, paths in id_paths.items() if len(paths) > 1
+            ],
             "truncated": bool(stack),
         }
 
