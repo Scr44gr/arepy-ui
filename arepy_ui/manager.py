@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, Callable, List, Optional, Protocol, TypeAlias, cast
 
 from arepy import TextureFilter
@@ -696,6 +697,62 @@ class UIManager:
 
         # Render debugger overlay last
         self.debugger.render(self.root)
+
+    def debug_snapshot(self, *, max_nodes: int = 256) -> dict[str, object]:
+        """Return JSON-ready layout and input state, excluding user text and callbacks."""
+        if max_nodes < 0:
+            raise ValueError("max_nodes must be non-negative")
+
+        def children(nodes: list[Node], parent: str):
+            for i, child in enumerate(nodes):
+                yield child, f"{parent}/{i}"
+
+        # Iterate siblings lazily so even a very wide tree respects the limit.
+        nodes = []
+        stack: list[Iterator[tuple[Node, str]]] = [children(self._modals, "modal")]
+        if self.root is not None:
+            stack.append(iter([(self.root, "root")]))
+        while stack:
+            item = next(stack[-1], None)
+            if item is None:
+                stack.pop()
+                continue
+            if len(nodes) == max_nodes:
+                break
+            node, path = item
+            nodes.append(
+                {
+                    "path": path,
+                    "id": node.id,
+                    "type": type(node).__name__,
+                    "rect": [
+                        node.computed_x,
+                        node.computed_y,
+                        node.computed_width,
+                        node.computed_height,
+                    ],
+                    "visible": node.style.visible,
+                    "focused": node is self._focused_node,
+                    "hovered": node.is_hovered,
+                    "dirty_root": node is self._dirty_layout_root,
+                    "scroll_y": node.scroll_y if isinstance(node, ScrollView) else None,
+                }
+            )
+            if node.children:
+                stack.append(children(node.children, path))
+
+        return {
+            "schema": "arepy.ui.v1",
+            "screen": [self.screen_width, self.screen_height],
+            "dirty": self.is_dirty,
+            "resize_pending": self._has_pending_resize(),
+            "input_captured": self.is_input_captured,
+            "modals": len(self._modals),
+            "animations": len(self.animator),
+            "timers": len(self.timers),
+            "nodes": nodes,
+            "truncated": bool(stack),
+        }
 
     def get_reference_size(self) -> tuple[int, int]:
         """Get the reference resolution used for layout."""

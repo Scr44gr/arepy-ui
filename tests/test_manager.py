@@ -1388,3 +1388,23 @@ class TestScrollViewCursorAdjustment:
         # The scrollview itself should be returned (or child if adjusted coords match)
         # This tests that the scroll adjustment logic is exercised
         assert result == scrollview
+
+
+def test_debug_snapshot_is_bounded_and_does_not_flush_layout(mock_runtime):
+    import json
+    from arepy_ui.manager import UIManager
+
+    manager = UIManager()
+    child = Node(id="status")
+    manager.set_root(Node(children=[child]))
+    child.mark_dirty()
+    partial = manager.debug_snapshot(max_nodes=1)
+    assert partial["truncated"] and manager.is_dirty
+    snapshot = json.loads(json.dumps(manager.debug_snapshot()))
+    assert not snapshot["truncated"]
+    assert not manager.debug_snapshot(max_nodes=2)["truncated"]
+    assert snapshot["nodes"][0]["dirty_root"]
+    assert snapshot["nodes"][1]["path"] == "root/0"
+    assert snapshot["nodes"][1]["id"] == "status"
+    with pytest.raises(ValueError):
+        manager.debug_snapshot(max_nodes=-1)
