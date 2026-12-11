@@ -2,7 +2,6 @@ import math
 from typing import Callable, List, Optional
 
 from arepy.engine.renderer import Rect
-from arepy.math import check_collision_point_rec
 
 from ..runtime import get_runtime
 from .style import Style
@@ -53,6 +52,7 @@ class Node:
         self.pickable: bool = (
             True  # If False, input passes through (unless children consume it)
         )
+        self._translation_safe = False
         self._layout_viewport_size: Optional[tuple[float, float]] = None
         self._last_layout_request: Optional[tuple[float, float, float, float]] = None
         self._style._bind_owner(self)
@@ -141,6 +141,9 @@ class Node:
         """
         self._set_layout_request(parent_x, parent_y, parent_width, parent_height)
 
+        # Fixed-size, visible subtrees can move without resolving flex units
+        # again. Keep the full pass for auto sizes, hidden and custom layouts.
+        self._translation_safe = False
         # Optimization: If not visible, skip layout
         if not self.style.visible:
             self.computed_width = 0
@@ -207,6 +210,11 @@ class Node:
             self.computed_x = parent_x + margin_left
             self.computed_y = parent_y + margin_top
 
+        self._translation_safe = (
+            not is_width_auto
+            and not is_height_auto
+            and type(self).calculate_layout is Node.calculate_layout
+        )
         # 2. Layout children (Flexbox-ish)
         if not self.children:
             # If leaf node and auto, maybe use content size (like Text)?
@@ -244,6 +252,9 @@ class Node:
             # Recursive layout with available space
             child.calculate_layout(current_x, current_y, content_width, content_height)
 
+            if not child._translation_safe:
+                self._translation_safe = False
+
             # Skip absolute positioned children for flex calculations
             if child.style.position == PositionType.ABSOLUTE:
                 continue
@@ -278,77 +289,65 @@ class Node:
             content_width = self.computed_width - padding_left - padding_right
             content_height = self.computed_height - padding_top - padding_bottom
 
-        # Second pass: Position children based on JustifyContent
-        # (Simplified: assuming children have fixed sizes for now, not handling flex-grow/shrink yet)
+        self._position_flex_children(
+            flex_children,
+            start_x,
+            start_y,
+            content_width,
+            content_height,
+            total_flex_size,
+            measured=True,
+        )
 
-        offset_main = 0.0
+    def _position_flex_children(
+        self,
+        children: list["Node"],
+        start_x: float,
+        start_y: float,
+        width: float,
+        height: float,
+        total: float,
+        *,
+        measured: bool,
+    ) -> None:
+        style = self.style
+        column = style.flex_direction == FlexDirection.COLUMN
+        remaining = (height if column else width) - total
+        offset = 0.0
+        if style.justify_content == JustifyContent.CENTER:
+            offset = remaining / 2
+        elif style.justify_content == JustifyContent.END:
+            offset = remaining
 
-        if self.style.justify_content == JustifyContent.CENTER:
-            if self.style.flex_direction == FlexDirection.COLUMN:
-                offset_main = (content_height - total_flex_size) / 2
+        for child in children:
+            margin = child.style.margin
+            cross = 0.0
+            if style.align_items == AlignItems.CENTER:
+                cross = (
+                    (width - child.computed_width)
+                    if column
+                    else (height - child.computed_height)
+                ) / 2
+            if column:
+                x, y = start_x + cross, start_y + offset
+                offset += child.computed_height + style.gap
             else:
-                offset_main = (content_width - total_flex_size) / 2
-        elif self.style.justify_content == JustifyContent.END:
-            if self.style.flex_direction == FlexDirection.COLUMN:
-                offset_main = content_height - total_flex_size
+                x, y = start_x + offset, start_y + cross
+                offset += child.computed_width + style.gap
+
+            old_x, old_y = child.computed_x, child.computed_y
+            child.computed_x = x + self._resolve_unit(margin.left, width)
+            child.computed_y = y + self._resolve_unit(margin.top, height)
+            child._set_layout_request(x, y, width, height)
+            if not child.children:
+                continue
+            if measured and child._translation_safe:
+                dx, dy = child.computed_x - old_x, child.computed_y - old_y
+                if dx or dy:
+                    for descendant in child.children:
+                        descendant.translate(dx, dy)
             else:
-                offset_main = content_width - total_flex_size
-
-        # Apply positions
-        current_x = start_x
-        current_y = start_y
-
-        if self.style.flex_direction == FlexDirection.COLUMN:
-            current_y += offset_main
-        else:
-            current_x += offset_main
-
-        # Only position non-absolute children in the flex flow
-        for child in flex_children:
-            # Get child margins
-            child_margin_left = self._resolve_unit(
-                child.style.margin.left, content_width
-            )
-            child_margin_top = self._resolve_unit(
-                child.style.margin.top, content_height
-            )
-
-            # Align Items (Cross Axis)
-            cross_offset = 0.0
-            if self.style.align_items == AlignItems.CENTER:
-                if self.style.flex_direction == FlexDirection.COLUMN:
-                    cross_offset = (content_width - child.computed_width) / 2
-                else:
-                    cross_offset = (content_height - child.computed_height) / 2
-
-            # Update child position based on flex alignment + margins
-            if self.style.flex_direction == FlexDirection.COLUMN:
-                child_parent_x = start_x + cross_offset
-                child_parent_y = current_y
-                child.computed_x = start_x + cross_offset + child_margin_left
-                child.computed_y = current_y + child_margin_top
-                child._set_layout_request(
-                    child_parent_x,
-                    child_parent_y,
-                    content_width,
-                    content_height,
-                )
-                current_y += child.computed_height + self.style.gap
-            else:
-                child_parent_x = current_x
-                child_parent_y = start_y + cross_offset
-                child.computed_x = current_x + child_margin_left
-                child.computed_y = start_y + cross_offset + child_margin_top
-                child._set_layout_request(
-                    child_parent_x,
-                    child_parent_y,
-                    content_width,
-                    content_height,
-                )
-                current_x += child.computed_width + self.style.gap
-
-            # Recursively update grandchildren positions if the child moved
-            if child.children:
+                child._layout_viewport_size = self._layout_viewport_size
                 self._propagate_position_to_children(child)
 
     def _set_layout_request(
@@ -445,72 +444,15 @@ class Node:
         if flex_children:
             total_flex_size -= node.style.gap
 
-        # Calculate main axis offset (justify_content)
-        offset_main = 0.0
-        if node.style.justify_content == JustifyContent.CENTER:
-            if node.style.flex_direction == FlexDirection.COLUMN:
-                offset_main = (content_height - total_flex_size) / 2
-            else:
-                offset_main = (content_width - total_flex_size) / 2
-        elif node.style.justify_content == JustifyContent.END:
-            if node.style.flex_direction == FlexDirection.COLUMN:
-                offset_main = content_height - total_flex_size
-            else:
-                offset_main = content_width - total_flex_size
-
-        current_x = start_x
-        current_y = start_y
-
-        if node.style.flex_direction == FlexDirection.COLUMN:
-            current_y += offset_main
-        else:
-            current_x += offset_main
-
-        # Position flex children with proper alignment
-        for child in flex_children:
-            # Get child margins
-            child_margin_left = self._resolve_unit(
-                child.style.margin.left, content_width
-            )
-            child_margin_top = self._resolve_unit(
-                child.style.margin.top, content_height
-            )
-
-            cross_offset = 0.0
-            if node.style.align_items == AlignItems.CENTER:
-                if node.style.flex_direction == FlexDirection.COLUMN:
-                    cross_offset = (content_width - child.computed_width) / 2
-                else:
-                    cross_offset = (content_height - child.computed_height) / 2
-
-            if node.style.flex_direction == FlexDirection.COLUMN:
-                child_parent_x = start_x + cross_offset
-                child_parent_y = current_y
-                child.computed_x = start_x + cross_offset + child_margin_left
-                child.computed_y = current_y + child_margin_top
-                child._set_layout_request(
-                    child_parent_x,
-                    child_parent_y,
-                    content_width,
-                    content_height,
-                )
-                current_y += child.computed_height + node.style.gap
-            else:
-                child_parent_x = current_x
-                child_parent_y = start_y + cross_offset
-                child.computed_x = current_x + child_margin_left
-                child.computed_y = start_y + cross_offset + child_margin_top
-                child._set_layout_request(
-                    child_parent_x,
-                    child_parent_y,
-                    content_width,
-                    content_height,
-                )
-                current_x += child.computed_width + node.style.gap
-
-            if child.children:
-                child._layout_viewport_size = node._layout_viewport_size
-                self._propagate_position_to_children(child)
+        node._position_flex_children(
+            flex_children,
+            start_x,
+            start_y,
+            content_width,
+            content_height,
+            total_flex_size,
+            measured=False,
+        )
 
     def _get_layout_viewport_size(self, refresh: bool = False) -> tuple[float, float]:
         if refresh or self._layout_viewport_size is None:
@@ -671,7 +613,9 @@ class Node:
                         )
                         inset_min_dim = min(inset_width, inset_height)
                         inset_roundness = (
-                            self.style.border_radius / inset_min_dim if inset_min_dim > 0 else 0
+                            self.style.border_radius / inset_min_dim
+                            if inset_min_dim > 0
+                            else 0
                         )
                         runtime.renderer.draw_rectangle_rounded_lines(
                             inset_rect,
@@ -708,14 +652,12 @@ class Node:
         if not self.pickable:
             return False
 
-        # Check if mouse is over this node
-        rect = Rect(
-            self.computed_x,
-            self.computed_y,
-            int(self.computed_width),
-            int(self.computed_height),
+        # Match Rect's integer extents and inclusive edges without allocating
+        # a Rect and a point tuple for every visited node on every frame.
+        is_over = (
+            self.computed_x <= mouse_pos.x <= self.computed_x + int(self.computed_width)
+            and self.computed_y <= mouse_pos.y <= self.computed_y + int(self.computed_height)
         )
-        is_over = check_collision_point_rec((mouse_pos.x, mouse_pos.y), rect)
 
         # Update hover state
         if is_over:

@@ -808,22 +808,16 @@ class TestNodeRender:
 
 
 class TestNodeHandleInput:
-    @pytest.fixture
-    def mock_collision(self):
-        with patch("arepy_ui.core.node.check_collision_point_rec") as mock:
-            yield mock
-
-    def test_handle_input_invisible(self, mock_collision):
+    def test_handle_input_invisible(self):
         from arepy_ui.core.types import Vector2
 
         node = Node(style=Style(visible=False))
         result = node.handle_input(Vector2(50, 50), is_click=True)
         assert result is False
 
-    def test_handle_input_not_pickable(self, mock_collision):
+    def test_handle_input_not_pickable(self):
         from arepy_ui.core.types import Vector2
 
-        mock_collision.return_value = True
 
         node = Node()
         node.pickable = False
@@ -835,10 +829,9 @@ class TestNodeHandleInput:
         result = node.handle_input(Vector2(50, 50), is_click=True)
         assert result is False
 
-    def test_handle_input_hover_enter(self, mock_collision):
+    def test_handle_input_hover_enter(self):
         from arepy_ui.core.types import Vector2
 
-        mock_collision.return_value = True
         hover_entered = []
 
         def on_hover_enter():
@@ -856,10 +849,9 @@ class TestNodeHandleInput:
         assert node.is_hovered is True
         assert len(hover_entered) == 1
 
-    def test_handle_input_hover_exit(self, mock_collision):
+    def test_handle_input_hover_exit(self):
         from arepy_ui.core.types import Vector2
 
-        mock_collision.return_value = False
         hover_exited = []
 
         def on_hover_exit():
@@ -878,10 +870,9 @@ class TestNodeHandleInput:
         assert node.is_hovered is False
         assert len(hover_exited) == 1
 
-    def test_handle_input_click(self, mock_collision):
+    def test_handle_input_click(self):
         from arepy_ui.core.types import Vector2
 
-        mock_collision.return_value = True
         clicked = []
 
         def on_click():
@@ -899,10 +890,9 @@ class TestNodeHandleInput:
         assert result is True
         assert len(clicked) == 1
 
-    def test_handle_input_click_no_handler(self, mock_collision):
+    def test_handle_input_click_no_handler(self):
         from arepy_ui.core.types import Vector2
 
-        mock_collision.return_value = True
 
         node = Node()
         node.computed_x = 0
@@ -915,10 +905,9 @@ class TestNodeHandleInput:
         # No click handler, so input not consumed
         assert result is False
 
-    def test_handle_input_child_consumes(self, mock_collision):
+    def test_handle_input_child_consumes(self):
         from arepy_ui.core.types import Vector2
 
-        mock_collision.return_value = True
         parent_clicked = []
         child_clicked = []
 
@@ -1249,3 +1238,39 @@ class TestNodeVisibility:
     def test_set_invisible(self):
         node = Node(style=Style(visible=False))
         assert node.style.visible == False
+
+
+def test_fixed_subtree_translation_preserves_absolute_layout_requests():
+    from arepy_ui.core.types import PositionType
+
+    badge = Node(
+        style=Style(
+            position=PositionType.ABSOLUTE,
+            width=Unit.px(8),
+            height=Unit.px(5),
+            right=Unit.px(3),
+            bottom=Unit.px(2),
+        )
+    )
+    panel = Node(style=Style(width=Unit.px(80), height=Unit.px(40)), children=[badge])
+    root = Node(
+        style=Style(
+            width=Unit.px(100), height=Unit.px(90), justify_content=JustifyContent.END
+        ),
+        children=[panel],
+    )
+    for y in (10, 30):
+        root.calculate_layout(4, y, 100, 90)
+        assert (badge.computed_x, badge.computed_y) == (73, y + 83)
+        assert badge._last_layout_request == (4, y + 50, 80, 40)
+
+
+def test_input_keeps_inclusive_integer_extents_and_hover_exit():
+    from arepy_ui.core.types import Vector2
+
+    node = Node()
+    node.computed_width, node.computed_height = 10.9, 20.5
+    node.handle_input(Vector2(10, 20), False)
+    assert node.is_hovered
+    node.handle_input(Vector2(10.5, 20), False)
+    assert not node.is_hovered

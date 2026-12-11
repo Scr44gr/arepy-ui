@@ -66,17 +66,6 @@ class Canvas(Node):
 
         runtime = get_runtime()
 
-        # Draw background if set
-        if self.style.background_color:
-            rect = Rect(
-                self.computed_x,
-                self.computed_y,
-                int(self.computed_width),
-                int(self.computed_height),
-            )
-            runtime.renderer.draw_rectangle(rect, self.style.background_color)
-
-        # Create rect for the callback
         canvas_rect = Rect(
             self.computed_x,
             self.computed_y,
@@ -84,8 +73,10 @@ class Canvas(Node):
             int(self.computed_height),
         )
 
-        # Call custom render function
-        if self.on_render:
+        if self.style.background_color:
+            runtime.renderer.draw_rectangle(canvas_rect, self.style.background_color)
+
+        if self.on_render is not None:
             self.on_render(runtime.renderer, canvas_rect, self.state)
 
         # Render children
