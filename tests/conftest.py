@@ -47,3 +47,13 @@ def mock_runtime_with_click(mock_runtime):
 def screen_size():
     """Tamaño de pantalla por defecto para tests."""
     return (1280, 720)
+
+
+@pytest.fixture
+def font_metrics():
+    from arepy_ui.core.fonts import TextMetrics
+    mock_metrics = TextMetrics(width=100.0, height=20.0, line_height=24.0)
+
+    with patch("arepy_ui.core.fonts.get_font_manager") as mock_fm:
+        mock_fm.return_value.measure_text_ex.return_value = mock_metrics
+        yield mock_fm.return_value

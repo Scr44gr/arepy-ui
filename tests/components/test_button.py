@@ -2,25 +2,9 @@
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
-from arepy_ui.core.fonts import TextMetrics
-
-
-@pytest.fixture(autouse=True)
-def mock_runtime():
-    """Mock runtime for all tests in this module."""
-    mock_metrics = TextMetrics(width=100.0, height=20.0, line_height=24.0)
-
-    with patch("arepy_ui.core.fonts.get_font_manager") as mock_fm:
-        manager = mock_fm.return_value
-        manager.measure_text_ex.return_value = mock_metrics
-        manager.draw_text = MagicMock()
-        yield manager
-
 
 class TestButton:
-    def test_button_creation(self, mock_runtime):
+    def test_button_creation(self, font_metrics):
         from arepy_ui.components.button import Button
         from arepy_ui.core.types import Color, Unit
 
@@ -40,7 +24,7 @@ class TestButton:
         # Button has a text_node child with the text
         assert btn.text_node is not None
 
-    def test_button_dimensions(self, mock_runtime):
+    def test_button_dimensions(self, font_metrics):
         from arepy_ui.components.button import Button
         from arepy_ui.core.types import Color, Unit
 
@@ -55,7 +39,7 @@ class TestButton:
         assert btn.style.width.value == 150
         assert btn.style.height.value == 50
 
-    def test_button_colors(self, mock_runtime):
+    def test_button_colors(self, font_metrics):
         from arepy_ui.components.button import Button
         from arepy_ui.core.types import Color, Unit
 
@@ -72,7 +56,7 @@ class TestButton:
         assert btn.base_color == bg_color
         assert btn.style.background_color is not None
 
-    def test_button_with_font_size(self, mock_runtime):
+    def test_button_with_font_size(self, font_metrics):
         from arepy_ui.components.button import Button
         from arepy_ui.core.types import Color, Unit
 
@@ -88,7 +72,7 @@ class TestButton:
         # Font size is passed to text_node
         assert btn.text_node is not None
 
-    def test_button_style_merge_preserves_margin(self, mock_runtime):
+    def test_button_style_merge_preserves_margin(self, font_metrics):
         from arepy_ui.components.button import Button
         from arepy_ui.core.style import Spacing, Style
 
@@ -101,7 +85,7 @@ class TestButton:
         assert btn.style.margin.top.value == 6
         assert btn.style.margin.left.value == 10
 
-    def test_button_render_uses_texture_when_visual_transform_active(self, mock_runtime):
+    def test_button_render_uses_texture_when_visual_transform_active(self, font_metrics):
         from arepy.engine.renderer import Rect
         from arepy_ui.components.button import Button
         from arepy_ui.core.types import Color, Unit
@@ -140,9 +124,9 @@ class TestButton:
         _, _, destination_rect, origin, _, _ = runtime.renderer.draw_texture_ex.call_args[0]
         assert destination_rect == Rect(92.0, 88.0, 130, 45)
         assert origin == (65.0, 22.5)
-        mock_runtime.draw_text.assert_called_once()
+        font_metrics.draw_text.assert_called_once()
 
-    def test_button_hitbox_uses_visual_scale(self, mock_runtime):
+    def test_button_hitbox_uses_visual_scale(self, font_metrics):
         from arepy_ui.components.button import Button
         from arepy_ui.core.types import Color, Unit, Vector2
 

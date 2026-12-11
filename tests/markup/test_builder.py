@@ -301,6 +301,7 @@ class TestResolveStyles:
         assert len(_COMPILED_NODE_PLAN_CACHE) == 2
 
 
+@pytest.mark.usefixtures("font_metrics")
 class TestBuildComponent:
     """Tests for building components from AUI nodes."""
 
@@ -316,7 +317,6 @@ class TestBuildComponent:
         assert isinstance(component, Node)
         assert component.id == "root"
 
-    @pytest.mark.skip(reason="Requires arepy runtime configuration")
     def test_build_text(self):
         aui_content = '<text id="title">Hello World</text>'
         css_content = "#title { font-size: 24; }"
@@ -331,7 +331,6 @@ class TestBuildComponent:
         assert component.id == "title"
         assert component.text == "Hello World"
 
-    @pytest.mark.skip(reason="Requires arepy runtime configuration")
     def test_build_button(self):
         aui_content = '<button id="submit">Click Me</button>'
         css_content = "#submit { background: #007bff; }"
@@ -403,23 +402,21 @@ class TestBuildComponent:
         assert component.style.background_color is not None
         assert component.style.background_color.r == 255
 
-    @pytest.mark.skip(reason="Requires arepy runtime configuration")
-    def test_build_with_handlers(self):
-        aui_content = '<button id="btn">Click</button>'
-        css_content = ""
-
-        clicked = []
-        handlers = {"btn": {"on_click": lambda: clicked.append(True)}}
-
-        root, _ = parse_aui(aui_content)
-        stylesheet = parse_acss(css_content)
+    def test_cached_button_plan_binds_handlers_per_build(self):
+        root, _ = parse_aui('<button on-click="submit">Click</button>')
         assert root is not None
-        component = build_component(root, stylesheet, handlers, COMPONENTS)  # type: ignore
-        assert component is not None
-
-        assert component.on_click is not None
-        component.on_click()
-        assert len(clicked) == 1
+        clicked = []
+        first = build_component(
+            root, None, {"submit": lambda: clicked.append(1)}, COMPONENTS
+        )
+        second = build_component(
+            root, None, {"submit": lambda: clicked.append(2)}, COMPONENTS
+        )
+        assert isinstance(first, Button) and first.on_click is not None
+        assert isinstance(second, Button) and second.on_click is not None
+        second.on_click()
+        first.on_click()
+        assert clicked == [2, 1]
 
 
 class TestBuildComplexLayouts:
@@ -664,24 +661,6 @@ class TestApplyTagAttributes:
         component = build_component(root, None, {}, components)
 
         assert component.placeholder == "Enter name"  # type: ignore
-
-    @patch("arepy_ui.core.fonts.get_font_manager")
-    def test_button_with_handler(self, mock_fm):
-        from arepy_ui.core.fonts import TextMetrics
-
-        mock_fm.return_value.measure_text_ex.return_value = TextMetrics(100, 20, 24)
-
-        clicked = []
-        handlers = {"handleClick": lambda: clicked.append(True)}
-
-        aui_content = '<button on-click="handleClick">Click</button>'
-        root, _ = parse_aui(aui_content)
-        assert root is not None
-        component = build_component(root, None, handlers, COMPONENTS)
-
-        assert component is not None
-        component.on_click()  # type: ignore
-        assert len(clicked) == 1
 
     def test_slider_with_on_change_handler(self):
         from arepy_ui.components.slider import Slider
