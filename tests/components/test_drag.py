@@ -471,7 +471,7 @@ class TestDraggableEndDrag:
         draggable._original_opacity = 1.0
 
         dropzone = DropZone()
-        dropzone._receive_drop = MagicMock(return_value=True)  # type: ignore
+        dropzone._receive_drop = MagicMock(return_value=True)
 
         _drag_state.is_dragging = True
         _drag_state.source = draggable
@@ -481,7 +481,7 @@ class TestDraggableEndDrag:
 
         draggable._end_drag(Vector2(100, 100))
 
-        dropzone._receive_drop.assert_called_once_with(draggable, "test_data")  # type: ignore
+        dropzone._receive_drop.assert_called_once_with(draggable, "test_data")
 
     def test_end_drag_calls_callback(self, mock_runtime):
         mock_runtime["runtime"].display = MagicMock()

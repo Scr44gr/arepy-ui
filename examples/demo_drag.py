@@ -244,7 +244,7 @@ def main():
         width=1200,
         height=700,
     )
-    game.on_startup = lambda: setup_system(game)  # type: ignore
+    game.on_startup = lambda: setup_system(game)
 
     world: World = game.create_world("drag_demo")
     world.add_system(SystemPipeline.UPDATE, ui_update_system)

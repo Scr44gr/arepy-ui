@@ -320,11 +320,8 @@ class UIDebugger:
             style_info.append(f"width: {self._format_unit(node.style.width)}")
         if node.style.height:
             style_info.append(f"height: {self._format_unit(node.style.height)}")
-        if node.style.flex_direction:
-            dir_name = (
-                "row" if node.style.flex_direction == FlexDirection.ROW else "column"
-            )
-            style_info.append(f"flex: {dir_name}")
+        dir_name = "row" if node.style.flex_direction == FlexDirection.ROW else "column"
+        style_info.append(f"flex: {dir_name}")
         if node.style.gap:
             style_info.append(f"gap: {node.style.gap}")
         if node.style.padding:

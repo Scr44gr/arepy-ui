@@ -321,7 +321,7 @@ class TestUIManager:
         root = Node(style=Style(width=Unit.px(100), height=Unit.px(60)))
         manager.set_root(root)
         manager.enable_debug_overlay(True)
-        manager.get_debugger().render = MagicMock()  # type: ignore
+        manager.get_debugger().render = MagicMock()
 
         with patch("arepy_ui.core.node.get_runtime", return_value=mock_runtime):
             manager.render()
@@ -793,12 +793,12 @@ class TestUIManagerRender:
 
         manager = UIManager()
         root = Node()
-        root.render = MagicMock()  # type: ignore
+        root.render = MagicMock()
         manager.set_root(root)
 
         manager.render()
 
-        root.render.assert_called_once()  # type: ignore
+        root.render.assert_called_once()
 
     def test_render_initializes_stencil(self, mock_runtime):
         from arepy_ui.manager import UIManager
@@ -807,7 +807,7 @@ class TestUIManagerRender:
 
         manager = UIManager()
         root = Node()
-        root.render = MagicMock()  # type: ignore
+        root.render = MagicMock()
         manager.set_root(root)
 
         manager.render()
@@ -819,7 +819,7 @@ class TestUIManagerRender:
 
         manager = UIManager()
         root = Node()
-        root.render = MagicMock()  # type: ignore
+        root.render = MagicMock()
         manager.set_root(root)
 
         overlay_called = []
@@ -1045,19 +1045,19 @@ class TestModalInput:
 
         manager = UIManager()
         root = Node()
-        root.handle_input = MagicMock(return_value=False)  # type: ignore
+        root.handle_input = MagicMock(return_value=False)
         manager.set_root(root)
 
         modal = Node(style=Style(width=Unit.px(100), height=Unit.px(100)))
-        modal.handle_input = MagicMock(return_value=True)  # type: ignore
+        modal.handle_input = MagicMock(return_value=True)
         manager.show_modal(modal)
 
         mock_runtime.input.get_mouse_position.return_value = (50, 50)
         manager.update(0.016)
 
         # Modal handles input, root does not
-        modal.handle_input.assert_called()  # type: ignore
-        root.handle_input.assert_not_called()  # type: ignore
+        modal.handle_input.assert_called()
+        root.handle_input.assert_not_called()
 
     def test_click_outside_modal_closes(self, mock_runtime):
         from arepy_ui.manager import UIManager
@@ -1171,7 +1171,7 @@ class TestResizeModes:
         )
         manager = UIManager(config=config)
         root = Node()
-        root.handle_input = MagicMock(return_value=False)  # type: ignore
+        root.handle_input = MagicMock(return_value=False)
         manager.set_root(root)
 
         mock_runtime.input.get_mouse_position.return_value = (640, 360)
@@ -1179,7 +1179,7 @@ class TestResizeModes:
         manager.update(0.016)
 
         # Just verify update doesn't crash with scale mode
-        root.handle_input.assert_called()  # type: ignore
+        root.handle_input.assert_called()
 
     def test_resize_updates_viewport_units_layout(self, mock_runtime):
         from arepy_ui.manager import UIManager
@@ -1309,14 +1309,14 @@ class TestRenderModals:
         manager = UIManager()
         modal = Node()
         modal._has_backdrop = True  # type: ignore
-        modal.render = MagicMock()  # type: ignore
+        modal.render = MagicMock()
         manager._modals = [modal]
 
         with patch("arepy_ui.manager.get_runtime", return_value=mock_runtime):
             manager._render_modals()
 
         mock_runtime.renderer.draw_rectangle.assert_called()
-        modal.render.assert_called_once()  # type: ignore
+        modal.render.assert_called_once()
 
     def test_render_modals_without_backdrop(self, mock_runtime):
         from arepy_ui.manager import UIManager
@@ -1324,14 +1324,14 @@ class TestRenderModals:
         manager = UIManager()
         modal = Node()
         modal._has_backdrop = False  # type: ignore
-        modal.render = MagicMock()  # type: ignore
+        modal.render = MagicMock()
         manager._modals = [modal]
 
         with patch("arepy_ui.manager.get_runtime", return_value=mock_runtime):
             manager._render_modals()
 
         mock_runtime.renderer.draw_rectangle.assert_not_called()
-        modal.render.assert_called_once()  # type: ignore
+        modal.render.assert_called_once()
 
     def test_render_multiple_modals(self, mock_runtime):
         from arepy_ui.manager import UIManager
@@ -1339,17 +1339,17 @@ class TestRenderModals:
         manager = UIManager()
         modal1 = Node()
         modal1._has_backdrop = True  # type: ignore
-        modal1.render = MagicMock()  # type: ignore
+        modal1.render = MagicMock()
         modal2 = Node()
         modal2._has_backdrop = True  # type: ignore
-        modal2.render = MagicMock()  # type: ignore
+        modal2.render = MagicMock()
         manager._modals = [modal1, modal2]
 
         with patch("arepy_ui.manager.get_runtime", return_value=mock_runtime):
             manager._render_modals()
 
-        modal1.render.assert_called_once()  # type: ignore
-        modal2.render.assert_called_once()  # type: ignore
+        modal1.render.assert_called_once()
+        modal2.render.assert_called_once()
         assert mock_runtime.renderer.draw_rectangle.call_count == 2
 
 

@@ -107,7 +107,7 @@ def main():
         width=1280,
         height=720,
     )
-    game.on_startup = lambda: setup_system(game)  # type: ignore
+    game.on_startup = lambda: setup_system(game)
 
     world: World = game.create_world("video_demo")
     world.add_system(SystemPipeline.UPDATE, ui_update_system)

@@ -91,11 +91,11 @@ class TestTabs:
         from arepy_ui.core.node import Node
 
         tabs = Tabs(tabs=[("One", Node()), ("Two", Node())])
-        tabs._set_tab_active_state = MagicMock(wraps=tabs._set_tab_active_state)  # type: ignore
+        tabs._set_tab_active_state = MagicMock(wraps=tabs._set_tab_active_state)
 
         tabs.set_tab(0)
 
-        tabs._set_tab_active_state.assert_not_called()  # type: ignore
+        tabs._set_tab_active_state.assert_not_called()
 
     def test_tabs_set_tab_marks_root_dirty_when_managed(self, mock_runtime):
         from arepy_ui.components.tabs import Tabs
