@@ -113,3 +113,44 @@ class TestCanvas:
         canvas = Canvas(on_render=render_callback, background_color=bg_color)
 
         assert canvas.style.background_color == bg_color
+
+    def test_selective_cache_keeps_children_live_and_releases_on_resize(self):
+        from arepy_ui import Canvas, Node
+
+        paint = MagicMock()
+        key = [1]
+        canvas = Canvas(paint, cache=True, cache_key=lambda: key[0])
+        child = Node()
+        child.render = MagicMock()
+        canvas.add_child(child)
+        canvas.computed_width = canvas.computed_height = 12
+        canvas.computed_x = 15
+        canvas.render()
+        assert paint.call_args.args[1].x == 0
+        canvas.computed_x = 30
+        canvas.render()
+        assert paint.call_count == 1 and child.render.call_count == 2
+        assert self.mock_renderer.draw_texture_ex.call_args.args[2].x == 30
+        key[0] += 1
+        canvas.render()
+        canvas.invalidate()
+        canvas.render()
+        canvas.computed_width = 16
+        canvas.render()
+        assert paint.call_count == 4
+        assert self.mock_renderer.create_render_texture.call_count == 2
+        canvas.release_cache()
+        canvas.release_cache()
+        assert self.mock_renderer.unload_texture.call_count == 2
+
+    def test_failed_cache_rebinds_screen_and_retries(self):
+        from arepy_ui import Canvas
+
+        paint = MagicMock(side_effect=[RuntimeError("failed"), None])
+        canvas = Canvas(paint, cache=True)
+        canvas.computed_width = canvas.computed_height = 8
+        with pytest.raises(RuntimeError):
+            canvas.render()
+        self.mock_renderer.unbind_render_texture.assert_called_once()
+        canvas.render()
+        assert paint.call_count == 2

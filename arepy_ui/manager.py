@@ -10,6 +10,7 @@ from arepy.engine.input import Input, Key
 from arepy.engine.renderer.renderer_2d import Renderer2D
 from arepy.engine.time import Time
 
+from .components.canvas import Canvas
 from .components.scroll import ScrollView
 from .config import ResizeMode, ScaleTransform, UIConfig, calculate_scale_transform
 from .core.animation import Animator
@@ -201,6 +202,8 @@ class UIManager:
 
         world.add_system(SystemPipeline.UPDATE, _world_update_system)
         world.add_system(SystemPipeline.RENDER_UI, _world_render_system)
+        if hasattr(world, "on_shutdown"):
+            world.on_shutdown(manager.release_caches)
         register = getattr(world, "register_debug_provider", None)
         if register is not None:
             register("ui", manager.debug_snapshot)
@@ -388,7 +391,25 @@ class UIManager:
         if tree_key is not None and runtime.input.is_key_pressed(tree_key):
             self.debugger.toggle_tree()
 
+    @staticmethod
+    def _release_tree(node: Node) -> None:
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            if isinstance(current, Canvas):
+                current.release_cache()
+            stack.extend(current.children)
+
+    def release_caches(self) -> None:
+        """Free cached Canvas surfaces before leaving the graphics context."""
+        if self.root is not None:
+            self._release_tree(self.root)
+        for modal in self._modals:
+            self._release_tree(modal)
+
     def set_root(self, node: Node):
+        if self.root is not None and self.root is not node:
+            self._release_tree(self.root)
         self.root = node
         self.is_dirty = True
         self._dirty_layout_root = node
@@ -889,11 +910,14 @@ class UIManager:
         """
         if modal and modal in self._modals:
             self._modals.remove(modal)
+            self._release_tree(modal)
         elif self._modals:
-            self._modals.pop()
+            self._release_tree(self._modals.pop())
 
     def close_all_modals(self):
         """Close all open modals."""
+        for modal in self._modals:
+            self._release_tree(modal)
         self._modals.clear()
 
     @property
