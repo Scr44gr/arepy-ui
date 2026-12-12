@@ -62,6 +62,8 @@ tests/ui/
 4. Distingue bloqueo de controles y pausa de simulación. `manager.is_input_captured` se actualiza durante UPDATE. Un sistema INPUT anterior puede observar el estado del fotograma pasado. Si la decisión depende del clic actual, consume la intención del juego después de actualizar el manager y comprueba también menús abiertos o en transición.
 5. Para dibujo personalizado usa `Canvas` con el rectángulo calculado. Prepara iconos estáticos una vez. Evita crear una textura por fotograma y libera recursos propios al salir del mundo. Mide el coste de render y layout por separado.
 
+Con render textures disponibles, `Canvas(cache=True, ...)` pinta su callback en coordenadas locales y reutiliza la textura. El fondo y los hijos siguen vivos. Devuelve una clave inmutable desde `cache_key` o usa `invalidate()` al cambiar datos de dibujo. Al retirar un nodo manualmente llama a `release_cache()`. Evita esta opción dentro de pases recortados o de otra textura de render.
+
 ## Diagnosticar sin hacer clic a ciegas
 
 Consulta `manager.debug_snapshot(max_nodes=256)`. En motores compatibles el mismo informe aparece en `world.debug_snapshot()["providers"]["ui"]`. Inspecciona `truncated` antes de asumir que falta un control. Revisa `issues` para encontrar UI_DUPLICATE_ID y compara sus rutas, incluidas las de modales.
