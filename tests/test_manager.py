@@ -29,6 +29,7 @@ def mock_runtime():
     mock.renderer.measure_text_ex.return_value = (100.0, 20.0)
     mock.input.get_mouse_position.return_value = (0, 0)
     mock.input.is_mouse_button_pressed.return_value = False
+    mock.input.is_key_pressed.return_value = False
 
     with patch("arepy_ui.manager.get_runtime", return_value=mock):
         with patch("arepy_ui.runtime.get_runtime", return_value=mock):
@@ -662,6 +663,8 @@ class TestUIManagerUpdate:
         manager.update(0.016)
 
         # Layout should still be debounced
+        manager.mark_dirty()
+        manager.render()
         assert root.computed_width == 640
         assert root.computed_height == 180
 
@@ -784,6 +787,29 @@ class TestUIManagerPartialLayout:
 
 
 class TestUIManagerRender:
+    def test_layer_shown_after_update_has_layout_on_first_paint(self, mock_runtime):
+        from arepy_ui.manager import UIManager
+
+        on_layout = MagicMock()
+        manager = UIManager(config=UIConfig(on_after_layout=on_layout))
+        child = Node(style=Style(width=Unit.px(160), height=Unit.px(80)))
+        panel = Node(style=Style(visible=False), children=[child])
+        manager.set_root(Node(children=[panel]))
+        manager.update(0.016)
+        on_layout.reset_mock()
+        sizes = []
+        child.render = lambda: sizes.append(
+            (child.computed_width, child.computed_height)
+        )
+
+        # A later game system handles a hotkey after UIManager.update().
+        panel.style.visible = True
+        manager.render()
+        manager.render()
+
+        assert sizes == [(160, 80), (160, 80)]
+        on_layout.assert_called_once_with()
+
     def test_render_no_root(self, mock_runtime):
         from arepy_ui.manager import UIManager
 

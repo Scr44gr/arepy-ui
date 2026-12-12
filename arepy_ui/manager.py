@@ -621,9 +621,10 @@ class UIManager:
                 self._handle_resize()
 
         self.timers.update(dt)
+        self._flush_layout()
 
-        # Normal dirty check (for non-resize layout changes)
-        if self.root and self.is_dirty and not self._has_pending_resize():
+    def _flush_layout(self) -> None:
+        if self.is_dirty and self.root is not None and not self._has_pending_resize():
             self._recalculate_layout()
 
     def _has_pending_resize(self) -> bool:
@@ -710,6 +711,10 @@ class UIManager:
         """Render the UI tree."""
         if not self.root:
             return
+
+        # Later game systems can reveal a hidden subtree after update().
+        # Resolve its bounds before the first paint without replaying input.
+        self._flush_layout()
 
         # Ensure stencil is initialized for components that need it (e.g., Image with border_radius)
         self._ensure_stencil()
