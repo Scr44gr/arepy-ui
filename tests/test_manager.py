@@ -1429,3 +1429,19 @@ def test_debug_ids_include_modals_and_respect_snapshot_limit(mock_runtime):
     assert manager.debug_snapshot()["issues"] == [
         {"code": "UI_DUPLICATE_ID", "id": "close", "paths": ["root/0", "modal/0"]}
     ]
+
+
+def test_replacing_root_releases_cached_buttons_and_canvases(
+    mock_runtime, font_metrics
+):
+    from arepy_ui import Button, Canvas, UIManager
+
+    manager = UIManager()
+    button = Button("OK", lambda: None)
+    canvas = Canvas(lambda *_: None, cache=True)
+    manager.set_root(Node(children=[button, canvas]))
+    button.release_cache = MagicMock()
+    canvas.release_cache = MagicMock()
+    manager.set_root(Node())
+    button.release_cache.assert_called_once()
+    canvas.release_cache.assert_called_once()

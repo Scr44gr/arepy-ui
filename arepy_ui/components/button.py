@@ -98,6 +98,10 @@ class Button(Node):
         except Exception:
             pass
 
+    def release_cache(self) -> None:
+        """Release any cached button skin while the display is still available."""
+        self._dispose_visual_texture()
+
     def _visual_transform_active(self) -> bool:
         return (
             self.render_via_texture

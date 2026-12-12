@@ -10,6 +10,7 @@ from arepy.engine.input import Input, Key
 from arepy.engine.renderer.renderer_2d import Renderer2D
 from arepy.engine.time import Time
 
+from .components.button import Button
 from .components.canvas import Canvas
 from .components.scroll import ScrollView
 from .config import ResizeMode, ScaleTransform, UIConfig, calculate_scale_transform
@@ -396,12 +397,12 @@ class UIManager:
         stack = [node]
         while stack:
             current = stack.pop()
-            if isinstance(current, Canvas):
+            if isinstance(current, (Button, Canvas)):
                 current.release_cache()
             stack.extend(current.children)
 
     def release_caches(self) -> None:
-        """Free cached Canvas surfaces before leaving the graphics context."""
+        """Free cached surfaces before leaving the graphics context."""
         if self.root is not None:
             self._release_tree(self.root)
         for modal in self._modals:
