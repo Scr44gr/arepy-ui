@@ -90,6 +90,16 @@ def test_threshold_and_drop_use_the_press_anchor_and_latest_target(scene, single
     assert manager.is_input_captured
 
 
+def test_relayout_between_press_and_threshold_preserves_grab_offset(scene):
+    manager, frame, drag, _ = scene
+    frame(27, 44, "press")
+    drag.translate(44, 0)
+    frame(27, 110, "hold")
+    assert (drag.computed_x, drag.computed_y) == (20, 101)
+    manager.cancel_drag()
+    assert (drag.computed_x, drag.computed_y) == (64, 35)
+
+
 def test_last_sample_outside_target_does_not_drop(scene):
     _, frame, drag, zone = scene
     frame(27, 44, "press")
@@ -259,6 +269,35 @@ def test_unfocused_press_cannot_be_confirmed_on_refocus(scene):
     frame(27, 44, "release")
     drag.on_click.assert_not_called()
     assert manager._drag_source is None
+
+
+def test_modal_reanchors_on_resize_during_capture(scene):
+    manager, frame, drag, _ = scene
+    manager.root.children.remove(drag)
+    modal = Node(style=fixed(0, 0, 280, 200), children=[drag])
+    manager.show_modal(modal)
+    frame(drag.computed_x + 5, drag.computed_y + 5, "press")
+    frame(drag.computed_x + 20, drag.computed_y + 5, "hold")
+    get_runtime().display.get_window_size.return_value = (960, 720)
+    frame(390, 300, "hold")
+    assert (modal.computed_x, modal.computed_y) == (340, 260)
+    assert (drag.computed_x, drag.computed_y) == (385, 295)
+    manager.cancel_drag()
+    assert (drag.computed_x, drag.computed_y) == (360, 295)
+
+
+def test_modal_source_is_drawn_once_above_the_modal(scene):
+    manager, frame, drag, _ = scene
+    manager.root.children.remove(drag)
+    modal = Node(style=fixed(0, 0, 250, 140), children=[drag])
+    manager.show_modal(modal)
+    order = []
+    drag._render_as_overlay = lambda: order.append("drag")
+    modal.render = lambda: order.append("modal")
+    frame(drag.computed_x + 5, drag.computed_y + 5, "press")
+    frame(drag.computed_x + 20, drag.computed_y + 5, "hold")
+    manager.render()
+    assert order == ["modal", "drag"]
 
 
 def test_stale_close_does_not_close_the_current_modal_or_cancel_its_drag(scene):

@@ -99,6 +99,7 @@ class Draggable(Node):
         self._return_animation: Animation | None = None
         self._press_start_x = 0.0
         self._press_start_y = 0.0
+        self._press_offset: Vector2 | None = None
         self._scroll_offset = 0.0
 
     def handle_input(
@@ -124,6 +125,9 @@ class Draggable(Node):
             self._is_pressed = True
             self._press_start_x = mouse_pos.x
             self._press_start_y = mouse_pos.y
+            self._press_offset = Vector2(
+                mouse_pos.x - self.computed_x, mouse_pos.y - self.computed_y
+            )
             if self._manager:
                 self._manager._drag_source = self
             if runtime.input.is_mouse_button_released(MouseButton.LEFT):
@@ -207,7 +211,7 @@ class Draggable(Node):
         if self._is_being_dragged:
             if released:
                 self._end_drag(local)
-            else:
+            elif self._manager is None or not self._manager.has_modal:
                 register_overlay(self._render_if_dragging)
         return True
 
@@ -224,6 +228,7 @@ class Draggable(Node):
 
     def _release_press(self) -> None:
         self._is_pressed = False
+        self._press_offset = None
         if self._manager and self._manager._drag_source is self:
             self._manager._drag_source = None
 
@@ -259,8 +264,11 @@ class Draggable(Node):
         _drag_state.data = self.data
         _drag_state.start_x = self.computed_x
         _drag_state.start_y = self.computed_y
-        _drag_state.offset_x = mouse_pos.x - self.computed_x
-        _drag_state.offset_y = mouse_pos.y - self.computed_y
+        offset = self._press_offset or Vector2(
+            mouse_pos.x - self.computed_x, mouse_pos.y - self.computed_y
+        )
+        _drag_state.offset_x = offset.x
+        _drag_state.offset_y = offset.y
 
         # Change opacity
         self.style.opacity = self.drag_opacity

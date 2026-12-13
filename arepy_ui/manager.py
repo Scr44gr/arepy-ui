@@ -528,6 +528,12 @@ class UIManager:
         # Handle Input
         runtime = get_runtime()
         self._handle_debug_shortcuts(runtime)
+        # A captured pointer can move and release on a resize event. Resolve
+        # the new grid and scale before hit testing that sample.
+        tracking = self._drag_source is not None
+        if tracking:
+            self._sync_window_size(runtime, immediate=True)
+            self._flush_layout()
 
         # Get mouse position, converting from screen to UI coords if needed
         raw_mx, raw_my = runtime.input.get_mouse_position()
@@ -617,7 +623,12 @@ class UIManager:
         # Update tooltip
         self._update_tooltip(mouse_pos)
 
-        # Check for window resize
+        if not tracking:
+            self._sync_window_size(runtime)
+        self.timers.update(dt)
+        self._flush_layout()
+
+    def _sync_window_size(self, runtime, *, immediate: bool = False) -> None:
         current_w, current_h = runtime.display.get_window_size()
 
         # Only trigger resize when size actually changes
@@ -634,14 +645,11 @@ class UIManager:
                 self.config.on_resize(current_w, current_h)
 
             # Handle debounce
-            if self.config.layout_debounce_ms > 0:
+            if not immediate and self.config.layout_debounce_ms > 0:
                 self._schedule_resize_debounce()
             else:
                 self._cancel_resize_timer()
                 self._handle_resize()
-
-        self.timers.update(dt)
-        self._flush_layout()
 
     def _flush_layout(self) -> None:
         if self.is_dirty and self.root is not None and not self._has_pending_resize():
@@ -667,6 +675,8 @@ class UIManager:
 
     def _handle_resize(self):
         """Handle window resize based on config mode."""
+        for modal in self._modals:
+            self._layout_modal(modal)
         if self.config.resize_mode == ResizeMode.RESPONSIVE:
             # Responsive: just recalculate layout with new size
             self.is_dirty = True
@@ -750,6 +760,8 @@ class UIManager:
 
         # Render modals
         self._render_modals()
+        if self._modals and self._drag_source is not None:
+            self._drag_source._render_if_dragging()
 
         # Render tooltip (always on top)
         self._render_tooltip()
@@ -914,7 +926,9 @@ class UIManager:
         modal._close_on_backdrop = close_on_backdrop  # type: ignore
         self._propagate_manager(modal)
         self._modals.append(modal)
+        self._layout_modal(modal)
 
+    def _layout_modal(self, modal: Node) -> None:
         # First pass: calculate modal's intrinsic size
         modal.calculate_layout(
             0, 0, float(self.screen_width), float(self.screen_height)
