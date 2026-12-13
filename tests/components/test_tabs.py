@@ -19,6 +19,74 @@ def mock_runtime():
 
 
 class TestTabs:
+    def test_initial_selection_and_shortcuts_share_click_notification(self):
+        from arepy_ui import Node, Tabs
+
+        pages = [Node(), Node(), Node()]
+        updates = []
+        tabs = Tabs(
+            [(str(i), page) for i, page in enumerate(pages)],
+            initial_index=2,
+            on_change=lambda index: updates.append(
+                (index, [page.style.visible for page in pages])
+            ),
+        )
+        assert [page.style.visible for page in pages] == [False, False, True]
+        assert updates == []
+        tabs.step()
+        second = tabs.buttons[1]
+        assert second.on_click is not None
+        second.on_click()
+        tabs.set_tab(1)
+        tabs.set_tab(42)
+        tabs.step(-2)
+        assert updates == [
+            (0, [True, False, False]),
+            (1, [False, True, False]),
+            (2, [False, False, True]),
+        ]
+        Tabs([]).step()
+        with pytest.raises(ValueError, match="initial_index"):
+            Tabs([("Only", Node())], initial_index=1)
+
+    def test_custom_headers_keep_their_ids_and_theme(self):
+        from arepy_ui import Button, Color, Node, Tabs
+
+        accent = Color(80, 120, 200, 255)
+        idle = Color(20, 30, 40, 255)
+
+        def make_button(index, title, activate):
+            return Button(title, activate, id=f"tab.{index}", bg_color=idle)
+
+        def style_button(button, selected):
+            button.text_node.color = accent if selected else idle
+
+        tabs = Tabs(
+            [("One", Node()), ("Two", Node())],
+            button_factory=make_button,
+            style_button=style_button,
+        )
+        first, second = tabs.buttons
+        assert (first.id, second.id) == ("tab.0", "tab.1")
+        assert first.text_node.color == accent and second.text_node.color == idle
+        assert second.on_click is not None
+        second.on_click()
+        assert first.text_node.color == idle and second.text_node.color == accent
+        assert second.style.background_color == idle
+
+    def test_default_selected_header_stays_active_after_pointer_exit(self):
+        from arepy_ui import Node, Tabs
+
+        tabs = Tabs([("One", Node()), ("Two", Node())])
+        first, second = tabs.buttons
+        before = first.style.background_color
+        tabs.set_tab(1)
+        assert second.on_hover_enter and second.on_hover_exit
+        second.on_hover_enter()
+        second.on_hover_exit()
+        assert second.style.background_color == before
+        assert first.style.background_color != before
+
     def test_tabs_creation(self, mock_runtime):
         from arepy_ui.components.tabs import Tabs
 
