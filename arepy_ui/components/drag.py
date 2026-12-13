@@ -1,15 +1,17 @@
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from arepy.engine.renderer import Rect
 from arepy.math import check_collision_point_rec
 
-from ..core.animation import Easing
+from ..core.animation import Animation, Easing
 from ..core.node import Node
 from ..core.style import Style
 from ..core.types import Color, CursorType, FlexDirection, Unit, Vector2
 from ..manager import register_overlay
 from ..runtime import MouseButton, get_runtime
+from .scroll import ScrollView
 
 
 @dataclass
@@ -49,19 +51,21 @@ class Draggable(Node):
         return_on_fail: If True, animates back if not dropped on a DropZone
         drag_threshold: Pixels of movement before starting drag
         drag_opacity: Opacity during drag
+        on_drag_cancel: Called instead of on_drag_end for an interrupted gesture
     """
 
     def __init__(
         self,
         content: Node,
         data: Any = None,
-        style: Optional[Style] = None,
-        on_drag_start: Optional[Callable[[], None]] = None,
-        on_drag_end: Optional[Callable[[bool, Optional["DropZone"]], None]] = None,
+        style: Style | None = None,
+        on_drag_start: Callable[[], None] | None = None,
+        on_drag_end: Callable[[bool, Optional["DropZone"]], None] | None = None,
         drag_cursor: CursorType = CursorType.RESIZE_ALL,
         return_on_fail: bool = True,
         drag_threshold: float = 5.0,
         drag_opacity: float = 0.85,
+        on_drag_cancel: Callable[[], None] | None = None,
         **kwargs,
     ):
         base_style = style or Style(
@@ -79,6 +83,7 @@ class Draggable(Node):
         self.data = data
         self.on_drag_start = on_drag_start
         self.on_drag_end = on_drag_end
+        self.on_drag_cancel = on_drag_cancel
         self.drag_cursor = drag_cursor
         self.return_on_fail = return_on_fail
         self.drag_threshold = drag_threshold
@@ -89,84 +94,163 @@ class Draggable(Node):
         self._is_being_dragged = False
         self._original_x = 0.0
         self._original_y = 0.0
+        self._parent_at_start: tuple[float, float] | None = None
         self._original_opacity = 1.0
-        self._original_parent: Optional[Node] = None
+        self._return_animation: Animation | None = None
         self._press_start_x = 0.0
         self._press_start_y = 0.0
+        self._scroll_offset = 0.0
 
     def handle_input(
         self, mouse_pos: Vector2, is_click: bool, wheel_scroll: float = 0.0
     ) -> bool:
-        if not self.style.visible:
+        if not self.style.visible or not self.pickable:
+            self.cancel_drag()
             return False
-
-        runtime = get_runtime()
-        is_mouse_down = runtime.input.is_mouse_button_down(MouseButton.LEFT)
-        is_mouse_released = runtime.input.is_mouse_button_released(MouseButton.LEFT)
-
-        global _drag_state
-
-        # If we are being dragged
-        if _drag_state.is_dragging and _drag_state.source is self:
-            # Re-register overlay each frame (cleared on each update)
-            register_overlay(lambda: self._render_as_overlay())
-
-            # Move with the mouse
-            new_x = mouse_pos.x - _drag_state.offset_x
-            new_y = mouse_pos.y - _drag_state.offset_y
-
-            dx = new_x - self.computed_x
-            dy = new_y - self.computed_y
-            self.translate(dx, dy)
-
-            # Release
-            if is_mouse_released:
-                self._end_drag(mouse_pos)
-
-            return True
-
-        # Only process clicks if no other drag is active
-        if _drag_state.is_dragging:
+        if _drag_state.is_dragging and _drag_state.source is not self:
             return False
-
-        rect = Rect(
-            self.computed_x,
-            self.computed_y,
-            int(self.computed_width),
-            int(self.computed_height),
-        )
-        is_over = check_collision_point_rec((mouse_pos.x, mouse_pos.y), rect)
-
-        # Start potential drag
-        if is_over and is_click:
+        if self._is_pressed or self._is_being_dragged:
+            return self._track_press(mouse_pos)
+        if is_click and self._contains(mouse_pos):
+            runtime = get_runtime()
+            if not runtime.display.is_window_focused():
+                return False
+            if self._return_animation is not None:
+                self._return_animation.cancel()
+                self._return_animation = None
+                self.drag_position = self._home_position()
+                if not self._contains(mouse_pos):
+                    return True
             self._is_pressed = True
             self._press_start_x = mouse_pos.x
             self._press_start_y = mouse_pos.y
+            if self._manager:
+                self._manager._drag_source = self
+            if runtime.input.is_mouse_button_released(MouseButton.LEFT):
+                self._track_press(mouse_pos)
             return True
-
-        # Check if threshold is exceeded to start drag
-        if self._is_pressed and is_mouse_down:
-            dx = abs(mouse_pos.x - self._press_start_x)
-            dy = abs(mouse_pos.y - self._press_start_y)
-
-            if dx > self.drag_threshold or dy > self.drag_threshold:
-                self._start_drag(mouse_pos)
-            return True
-
-        # Cancel if released without exceeding threshold
-        if self._is_pressed and is_mouse_released:
-            self._is_pressed = False
-
         return super().handle_input(mouse_pos, is_click, wheel_scroll)
+
+    def _contains(self, point: Vector2) -> bool:
+        return check_collision_point_rec(
+            (point.x, point.y),
+            Rect(
+                self.computed_x,
+                self.computed_y,
+                int(self.computed_width),
+                int(self.computed_height),
+            ),
+        )
+
+    def _track_press(
+        self, mouse_pos: Vector2, root: Node | None = None, wheel: float = 0.0
+    ) -> bool:
+        """Keep the original click offset even when motion and release share a frame."""
+        try:
+            if self._is_being_dragged and root is not None and wheel:
+                _scroll_during_drag(root, mouse_pos, wheel, self)
+            return self._advance_drag(mouse_pos, root)
+        except Exception:
+            self.cancel_drag()
+            raise
+
+    def _advance_drag(self, mouse_pos: Vector2, root: Node | None) -> bool:
+        runtime = get_runtime()
+        released = runtime.input.is_mouse_button_released(MouseButton.LEFT)
+        if not released and not runtime.input.is_mouse_button_down(MouseButton.LEFT):
+            self.cancel_drag()
+            return True
+
+        local = mouse_pos
+        if root is not None:
+            # Capture must work outside a scrolling viewport, even if a sibling
+            # would normally consume input before this node.
+            node = self
+            self._scroll_offset = 0.0
+            while node is not root and node.style.visible:
+                parent = node.parent
+                if parent is None or node not in parent.children:
+                    self.cancel_drag()
+                    return True
+                self._scroll_offset += getattr(parent, "scroll_y", 0.0)
+                node = parent
+            if not node.style.visible or not self.pickable:
+                self.cancel_drag()
+                return True
+            if self._scroll_offset:
+                local = Vector2(mouse_pos.x, mouse_pos.y - self._scroll_offset)
+        if not self._is_being_dragged:
+            distance = max(
+                abs(local.x - self._press_start_x), abs(local.y - self._press_start_y)
+            )
+            if distance <= self.drag_threshold:
+                if released:
+                    self._release_press()
+                    if self.on_click and self._contains(local):
+                        self.on_click()
+                return True
+            self._start_drag(Vector2(self._press_start_x, self._press_start_y))
+            if not self._is_being_dragged:
+                return True
+
+        self.translate(
+            local.x - _drag_state.offset_x - self.computed_x,
+            local.y - _drag_state.offset_y - self.computed_y,
+        )
+        if root is not None:
+            target, point = _drop_target(root, mouse_pos, self)
+            current = _drag_state.current_target
+            if current is not None and current is not target:
+                current._leave()
+            if target is not None and self._is_being_dragged:
+                target._enter(point)
+        if self._is_being_dragged:
+            if released:
+                self._end_drag(local)
+            else:
+                register_overlay(self._render_if_dragging)
+        return True
+
+    def _render_if_dragging(self) -> None:
+        if not self._is_being_dragged:
+            return
+        if self._scroll_offset:
+            self.translate(0, self._scroll_offset)
+        try:
+            self._render_as_overlay()
+        finally:
+            if self._scroll_offset:
+                self.translate(0, -self._scroll_offset)
+
+    def _release_press(self) -> None:
+        self._is_pressed = False
+        if self._manager and self._manager._drag_source is self:
+            self._manager._drag_source = None
+
+    def cancel_drag(self) -> None:
+        """Abort a press or drag without dropping, including pending overlay draws."""
+        if not self._is_being_dragged:
+            if self._is_pressed:
+                self._release_press()
+            return
+        target = _drag_state.current_target
+        self.drag_position = self._home_position()
+        self._reset_drag()
+        if target is not None:
+            target._leave()
+        if self.on_drag_cancel:
+            self.on_drag_cancel()
+        elif self.on_drag_end:
+            self.on_drag_end(False, None)
 
     def _start_drag(self, mouse_pos: Vector2):
         """Start the drag."""
-        global _drag_state
-
         self._original_x = self.computed_x
         self._original_y = self.computed_y
+        self._parent_at_start = (
+            (self.parent.computed_x, self.parent.computed_y) if self.parent else None
+        )
         self._original_opacity = self.style.opacity
-        self._original_parent = self.parent
         self._is_being_dragged = True
 
         # Global state
@@ -184,71 +268,82 @@ class Draggable(Node):
         # Change cursor
         runtime = get_runtime()
         runtime.display.set_mouse_cursor(self.drag_cursor)
+        if self._manager:
+            self._manager._current_cursor = self.drag_cursor
+            self._manager._drag_source = self
 
         if self.on_drag_start:
-            self.on_drag_start()
+            try:
+                self.on_drag_start()
+            except Exception:
+                self._reset_drag()
+                raise
 
     def _render_as_overlay(self):
         """Render as overlay (on top of everything)."""
         # Call Node's render directly (not Draggable's which has the check)
         Node.render(self)
 
-    def _end_drag(self, mouse_pos: Vector2):
-        """End the drag."""
-        global _drag_state
-
-        dropped = False
-        target = _drag_state.current_target
-
-        # Check if there's a DropZone below
-        if target:
-            dropped = target._receive_drop(self, self.data)
-
-        # Restore opacity
+    def _reset_drag(self) -> None:
+        self._release_press()
         self.style.opacity = self._original_opacity
         self._is_being_dragged = False
-
-        # If not dropped and return_on_fail, animate back
-        if not dropped and self.return_on_fail:
-            self._animate_return()
-
-        # Restore cursor
-        runtime = get_runtime()
-        runtime.display.set_mouse_cursor(CursorType.DEFAULT)
-
-        # Clear state
         _drag_state.is_dragging = False
         _drag_state.source = None
         _drag_state.data = None
         _drag_state.current_target = None
-        self._is_pressed = False
+        get_runtime().display.set_mouse_cursor(CursorType.DEFAULT)
+        if self._manager:
+            self._manager._current_cursor = CursorType.DEFAULT
 
+    def _end_drag(self, mouse_pos: Vector2):
+        """End the drag and release capture even if a client drop callback fails."""
+        target = _drag_state.current_target
+        self._release_press()
+        try:
+            dropped = target._receive_drop(self, self.data) if target else False
+            completed = self._is_being_dragged
+        finally:
+            if self._is_being_dragged:
+                self._reset_drag()
+        if not completed:
+            return
+        if not dropped and self.return_on_fail:
+            self._animate_return()
         if self.on_drag_end:
             self.on_drag_end(dropped, target)
 
+    def _home_position(self) -> Vector2:
+        x, y = self._original_x, self._original_y
+        if self.parent and self._parent_at_start is not None:
+            x += self.parent.computed_x - self._parent_at_start[0]
+            y += self.parent.computed_y - self._parent_at_start[1]
+        return Vector2(x, y)
+
+    @property
+    def drag_position(self) -> Vector2:
+        """Animated origin in layout coordinates, with descendants attached."""
+        return Vector2(self.computed_x, self.computed_y)
+
+    @drag_position.setter
+    def drag_position(self, point: Vector2) -> None:
+        self.translate(point.x - self.computed_x, point.y - self.computed_y)
+
     def _animate_return(self):
-        """Animate back to the original position."""
+        origin = self._home_position()
         if not self._manager:
-            dx = self._original_x - self.computed_x
-            dy = self._original_y - self.computed_y
-            self.translate(dx, dy)
+            self.drag_position = origin
             return
+        self._return_animation = (
+            self._manager.animator.create()
+            .to(self, "drag_position", origin, 0.2, Easing.EASE_OUT_CUBIC)
+            .call(self._returned)
+            .start()
+        )
 
-        self._manager.animator.create().to(
-            self,
-            "computed_x",
-            self._original_x,
-            0.2,
-            Easing.EASE_OUT_CUBIC,
-        ).start()
-
-        self._manager.animator.create().to(
-            self,
-            "computed_y",
-            self._original_y,
-            0.2,
-            Easing.EASE_OUT_CUBIC,
-        ).call(self.mark_dirty).start()
+    def _returned(self):
+        self._return_animation = None
+        self.mark_dirty()
 
     def render(self):
         """Override render to avoid double rendering during drag."""
@@ -272,23 +367,20 @@ class DropZone(Node):
         auto_adopt: If True, automatically adopts the Draggable on drop
         sortable: If True, allows reordering items within the zone
         drop_indicator_color: Color of the indicator showing where item will be inserted
-    auto_adopt: If True, adds dropped element as child
-    sortable: If True, shows insertion indicator and reorders children
-    drop_indicator_color: Color of insertion indicator
-    data: Arbitrary data associated with the DropZone
+        data: Arbitrary data associated with the DropZone
     """
 
     def __init__(
         self,
-        style: Optional[Style] = None,
-        on_drop: Optional[Callable[["Draggable", Any], Optional[bool]]] = None,
-        on_drag_enter: Optional[Callable[[], None]] = None,
-        on_drag_leave: Optional[Callable[[], None]] = None,
-        accept: Optional[Callable[[Any], bool]] = None,
-        highlight_color: Optional[Color] = None,
+        style: Style | None = None,
+        on_drop: Callable[["Draggable", Any], bool | None] | None = None,
+        on_drag_enter: Callable[[], None] | None = None,
+        on_drag_leave: Callable[[], None] | None = None,
+        accept: Callable[[Any], bool] | None = None,
+        highlight_color: Color | None = None,
         auto_adopt: bool = True,
         sortable: bool = False,
-        drop_indicator_color: Optional[Color] = None,
+        drop_indicator_color: Color | None = None,
         data: Any = None,
         **kwargs,
     ):
@@ -305,11 +397,11 @@ class DropZone(Node):
         self.data = data
 
         self._is_drag_over = False
-        self._original_bg_color: Optional[Color] = None
-        self._drop_index: Optional[int] = None
-        self._indicator_rect: Optional[tuple[float, float, float, float]] = None
+        self._original_bg_color: Color | None = None
+        self._drop_index: int | None = None
+        self._indicator_rect: tuple[float, float, float, float] | None = None
 
-    def adopt(self, draggable: Draggable, index: Optional[int] = None):
+    def adopt(self, draggable: Draggable, index: int | None = None):
         """
         Adopt a Draggable, moving it to this DropZone.
 
@@ -320,6 +412,8 @@ class DropZone(Node):
         # Remove from previous parent
         if draggable.parent and draggable in draggable.parent.children:
             draggable.parent.children.remove(draggable)
+            if draggable.parent is not self:
+                draggable.parent.mark_dirty()
 
         # Add as child of this DropZone
         draggable.parent = self
@@ -329,187 +423,120 @@ class DropZone(Node):
             self.children.append(draggable)
 
         # Propagate the manager
-        if self._manager:
-            draggable._manager = self._manager
+        self._propagate_manager(draggable)
 
         # Force layout recalculation
         self.mark_dirty()
 
+    def _slots(self):
+        # Indices refer to the tree after extraction, including non-draggable
+        # siblings so decorative headers retain their original location.
+        index = 0
+        for child in self.children:
+            if child is _drag_state.source:
+                continue
+            if isinstance(child, Draggable) and child.style.visible:
+                yield index, child
+            index += 1
+
     def _calculate_drop_index(self, mouse_pos: Vector2) -> int:
-        """
-        Calculate the index where to insert based on mouse position.
-        Considers the flex direction (COLUMN or ROW).
-        """
-        if not self.children:
-            return 0
-
-        is_vertical = self.style.flex_direction == FlexDirection.COLUMN
-
-        # Get only visible Draggables (excluding the one being dragged)
-        visible_children = [
-            c
-            for c in self.children
-            if isinstance(c, Draggable) and c is not _drag_state.source
-        ]
-
-        if not visible_children:
-            return 0
-
-        for i, child in enumerate(visible_children):
-            if is_vertical:
-                # For COLUMN: compare Y position
-                child_center = child.computed_y + child.computed_height / 2
-                if mouse_pos.y < child_center:
-                    # Find the real index in self.children
-                    return self.children.index(child)
-            else:
-                # For ROW: compare X position
-                child_center = child.computed_x + child.computed_width / 2
-                if mouse_pos.x < child_center:
-                    return self.children.index(child)
-
-        # If reached here, insert at the end
-        return len(self.children)
+        vertical = self.style.flex_direction == FlexDirection.COLUMN
+        point = mouse_pos.y if vertical else mouse_pos.x
+        after = 0
+        for index, child in self._slots():
+            center = (
+                child.computed_y + child.computed_height / 2
+                if vertical
+                else child.computed_x + child.computed_width / 2
+            )
+            if point < center:
+                return index
+            after = index + 1
+        return after
 
     def _calculate_indicator_rect(
         self, index: int
-    ) -> Optional[tuple[float, float, float, float]]:
-        """Calculate the rectangle for the drop indicator."""
-        is_vertical = self.style.flex_direction == FlexDirection.COLUMN
-
-        # Get visible children (excluding the one being dragged)
-        visible_children = [
-            c
-            for c in self.children
-            if isinstance(c, Draggable) and c is not _drag_state.source
-        ]
-
-        indicator_thickness = 3
-        gap = self.style.gap
-
-        if is_vertical:
-            # Horizontal indicator
-            x = self.computed_x + self.style.padding.left.value
-            width = (
-                self.computed_width
-                - self.style.padding.left.value
-                - self.style.padding.right.value
-            )
-
-            if not visible_children:
-                y = self.computed_y + self.style.padding.top.value
-            elif index >= len(visible_children):
-                # At the end
-                last = visible_children[-1]
-                y = last.computed_y + last.computed_height + gap / 2
+    ) -> tuple[float, float, float, float]:
+        vertical = self.style.flex_direction == FlexDirection.COLUMN
+        thickness = 3
+        gap = self.style.gap / 2
+        pad = self.style.padding
+        x = self.computed_x + pad.left.value
+        y = self.computed_y + pad.top.value
+        for i, child in self._slots():
+            before = i >= index
+            if vertical:
+                y = child.computed_y + (
+                    -gap - thickness if before else child.computed_height + gap
+                )
             else:
-                # Before the element at index
-                target_child = None
-                count = 0
-                for c in self.children:
-                    if isinstance(c, Draggable) and c is not _drag_state.source:
-                        if count == index:
-                            target_child = c
-                            break
-                        count += 1
-                if target_child:
-                    y = target_child.computed_y - gap / 2 - indicator_thickness
-                else:
-                    y = self.computed_y + self.style.padding.top.value
-
-            return (x, y, width, indicator_thickness)
-        else:
-            # Vertical indicator
-            y = self.computed_y + self.style.padding.top.value
-            height = (
-                self.computed_height
-                - self.style.padding.top.value
-                - self.style.padding.bottom.value
+                x = child.computed_x + (
+                    -gap - thickness if before else child.computed_width + gap
+                )
+            if before:
+                break
+        if vertical:
+            return (
+                x,
+                y,
+                self.computed_width - pad.left.value - pad.right.value,
+                thickness,
             )
+        return x, y, thickness, self.computed_height - pad.top.value - pad.bottom.value
 
-            if not visible_children:
-                x = self.computed_x + self.style.padding.left.value
-            elif index >= len(visible_children):
-                last = visible_children[-1]
-                x = last.computed_x + last.computed_width + gap / 2
-            else:
-                target_child = None
-                count = 0
-                for c in self.children:
-                    if isinstance(c, Draggable) and c is not _drag_state.source:
-                        if count == index:
-                            target_child = c
-                            break
-                        count += 1
-                if target_child:
-                    x = target_child.computed_x - gap / 2 - indicator_thickness
-                else:
-                    x = self.computed_x + self.style.padding.left.value
+    def _accepts(self, point: Vector2) -> bool:
+        if not self.pickable:
+            return False
+        rect = Rect(
+            self.computed_x,
+            self.computed_y,
+            int(self.computed_width),
+            int(self.computed_height),
+        )
+        return check_collision_point_rec((point.x, point.y), rect) and (
+            self.accept is None or self.accept(_drag_state.data)
+        )
 
-            return (x, y, indicator_thickness, height)
+    def _enter(self, point: Vector2) -> None:
+        if not self._is_drag_over:
+            self._is_drag_over = True
+            _drag_state.current_target = self
+            if self.highlight_color:
+                self._original_bg_color = self.style.background_color
+                self.style.background_color = self.highlight_color
+            if self.on_drag_enter:
+                self.on_drag_enter()
+        if self.sortable and self._is_drag_over:
+            self._drop_index = self._calculate_drop_index(point)
+            self._indicator_rect = self._calculate_indicator_rect(self._drop_index)
+
+    def _leave(self, *, notify: bool = True) -> None:
+        if _drag_state.current_target is self:
+            _drag_state.current_target = None
+        if self._original_bg_color is not None or (
+            self.highlight_color and self._is_drag_over
+        ):
+            self.style.background_color = self._original_bg_color
+        self._original_bg_color = None
+        self._drop_index = None
+        self._indicator_rect = None
+        was_over = self._is_drag_over
+        self._is_drag_over = False
+        if notify and was_over and self.on_drag_leave:
+            self.on_drag_leave()
 
     def handle_input(
         self, mouse_pos: Vector2, is_click: bool, wheel_scroll: float = 0.0
     ) -> bool:
         if not self.style.visible:
             return False
-
-        # Process children first (including Draggables)
         for child in reversed(self.children):
             if child.handle_input(mouse_pos, is_click, wheel_scroll):
                 return True
-
-        global _drag_state
-
-        # Only process zone detection if there's an active drag
-        if _drag_state.is_dragging:
-            rect = Rect(
-                self.computed_x,
-                self.computed_y,
-                int(self.computed_width),
-                int(self.computed_height),
-            )
-            is_over = check_collision_point_rec((mouse_pos.x, mouse_pos.y), rect)
-
-            # Verify if it accepts this type of data
-            can_accept = True
-            if self.accept and _drag_state.data is not None:
-                can_accept = self.accept(_drag_state.data)
-
-            if is_over and can_accept:
-                if not self._is_drag_over:
-                    self._is_drag_over = True
-                    _drag_state.current_target = self
-
-                    if self.highlight_color:
-                        self._original_bg_color = self.style.background_color
-                        self.style.background_color = self.highlight_color
-
-                    if self.on_drag_enter:
-                        self.on_drag_enter()
-
-                # Calculate drop index if sortable
-                if self.sortable:
-                    self._drop_index = self._calculate_drop_index(mouse_pos)
-                    self._indicator_rect = self._calculate_indicator_rect(
-                        self._drop_index
-                    )
-            else:
-                if self._is_drag_over:
-                    self._is_drag_over = False
-                    self._drop_index = None
-                    self._indicator_rect = None
-
-                    if _drag_state.current_target is self:
-                        _drag_state.current_target = None
-
-                    if self._original_bg_color is not None:
-                        self.style.background_color = self._original_bg_color
-                        self._original_bg_color = None
-
-                    if self.on_drag_leave:
-                        self.on_drag_leave()
-
+        if _drag_state.is_dragging and self._accepts(mouse_pos):
+            self._enter(mouse_pos)
+        elif self._is_drag_over:
+            self._leave()
         return False
 
     def render(self):
@@ -532,26 +559,77 @@ class DropZone(Node):
         # Save index before clearing state
         drop_index = self._drop_index if self.sortable else None
 
-        # Restore color
-        if self._original_bg_color is not None:
-            self.style.background_color = self._original_bg_color
-            self._original_bg_color = None
-
-        self._is_drag_over = False
-        self._drop_index = None
-        self._indicator_rect = None
+        self._leave(notify=False)
 
         # Verify acceptance
         if self.accept and not self.accept(data):
             return False
 
-        # Auto-adopt if enabled
+        # Existing callbacks can inspect their new parent. Roll back the exact
+        # position on a veto or exception, including an in-place reorder.
+        parent = draggable.parent
+        original = (
+            parent.children.index(draggable)
+            if self.auto_adopt and parent and draggable in parent.children
+            else None
+        )
         if self.auto_adopt:
             self.adopt(draggable, index=drop_index)
+        accepted = False
+        try:
+            if self.on_drop:
+                accepted = self.on_drop(draggable, data) is not False
+            else:
+                accepted = self.auto_adopt
+            return accepted
+        finally:
+            if self.auto_adopt and not accepted and draggable.parent is self:
+                self.children.remove(draggable)
+                draggable.parent = parent
+                if parent is not None and original is not None:
+                    parent.children.insert(original, draggable)
+                    parent._propagate_manager(draggable)
+                    parent.mark_dirty()
+                self.mark_dirty()
 
-        # Callback
-        if self.on_drop:
-            result = self.on_drop(draggable, data)
-            return result if isinstance(result, bool) else True
 
-        return self.auto_adopt
+def _drop_target(
+    node: Node, point: Vector2, source: Draggable
+) -> tuple[DropZone | None, Vector2]:
+    """Resolve the topmost accepting zone at this sample, including the release."""
+    if node is source or not node.style.visible:
+        return None, point
+    local = point
+    if isinstance(node, ScrollView):
+        if not (
+            node.computed_x <= point.x <= node.computed_x + node.computed_width
+            and node.computed_y <= point.y <= node.computed_y + node.computed_height
+        ) or node.over_scrollbar(point.x):
+            return None, point
+        local = Vector2(point.x, point.y - node.scroll_y)
+    for child in reversed(node.children):
+        zone, hit = _drop_target(child, local, source)
+        if zone is not None:
+            return zone, hit
+    if isinstance(node, DropZone) and node._accepts(point):
+        return node, point
+    return None, point
+
+
+def _scroll_during_drag(
+    node: Node, point: Vector2, wheel: float, source: Draggable
+) -> bool:
+    if node is source or not node.style.visible:
+        return False
+    local = point
+    if isinstance(node, ScrollView):
+        if not (
+            node.computed_x <= point.x <= node.computed_x + node.computed_width
+            and node.computed_y <= point.y <= node.computed_y + node.computed_height
+        ):
+            return False
+        local = Vector2(point.x, point.y - node.scroll_y)
+    for child in reversed(node.children):
+        if _scroll_during_drag(child, local, wheel, source):
+            return True
+    return isinstance(node, ScrollView) and node.scroll_by(wheel)

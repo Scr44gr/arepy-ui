@@ -25,6 +25,8 @@ from .runtime import MouseButton, configure_runtime, get_runtime
 if TYPE_CHECKING:
     from arepy import ArepyEngine
 
+    from .components.drag import Draggable
+
 # Global list for overlay renders (dropdowns, tooltips, etc)
 _overlay_renders: List[Callable[[], None]] = []
 
@@ -90,6 +92,7 @@ class UIManager:
         # Cursor management
         self._current_cursor = CursorType.DEFAULT
         self._hovered_node: Optional[Node] = None
+        self._drag_source: Optional["Draggable"] = None
 
         # Tooltip system
         self._tooltip_text: Optional[str] = None
@@ -403,13 +406,20 @@ class UIManager:
 
     def release_caches(self) -> None:
         """Free cached surfaces before leaving the graphics context."""
+        self.cancel_drag()
         if self.root is not None:
             self._release_tree(self.root)
         for modal in self._modals:
             self._release_tree(modal)
 
+    def cancel_drag(self) -> None:
+        """Release a pending press or active drag owned by this manager."""
+        if self._drag_source is not None:
+            self._drag_source.cancel_drag()
+
     def set_root(self, node: Node):
         if self.root is not None and self.root is not node:
+            self.cancel_drag()
             self._release_tree(self.root)
         self.root = node
         self.is_dirty = True
@@ -534,7 +544,17 @@ class UIManager:
         self.is_input_captured = False
 
         # Handle modal input first (modals block input to main UI)
-        if self._modals:
+        if self._drag_source is not None:
+            active = self._modals[-1] if self._modals else self.root
+            if active is None or not runtime.display.is_window_focused():
+                self.cancel_drag()
+            else:
+                self._drag_source._track_press(mouse_pos, active, wheel_scroll)
+            self.is_input_captured = True
+            if self._drag_source is None:
+                self._hovered_node = self._find_node_with_cursor(active, mx, my)
+                self._apply_cursor()
+        elif self._modals:
             topmost_modal = self._modals[-1]
 
             # Check if click is inside the modal bounds
@@ -888,10 +908,11 @@ class UIManager:
             backdrop: Whether to show a dark backdrop behind
             close_on_backdrop: Whether clicking the backdrop closes the modal
         """
+        self.cancel_drag()
         modal._is_modal = True  # type: ignore
         modal._has_backdrop = backdrop  # type: ignore
         modal._close_on_backdrop = close_on_backdrop  # type: ignore
-        modal._manager = self
+        self._propagate_manager(modal)
         self._modals.append(modal)
 
         # First pass: calculate modal's intrinsic size
@@ -916,13 +937,18 @@ class UIManager:
             modal: Specific modal to close, or None for topmost
         """
         if modal and modal in self._modals:
+            if modal is self._modals[-1]:
+                self.cancel_drag()
             self._modals.remove(modal)
             self._release_tree(modal)
         elif self._modals:
+            self.cancel_drag()
             self._release_tree(self._modals.pop())
 
     def close_all_modals(self):
         """Close all open modals."""
+        if self._modals:
+            self.cancel_drag()
         for modal in self._modals:
             self._release_tree(modal)
         self._modals.clear()

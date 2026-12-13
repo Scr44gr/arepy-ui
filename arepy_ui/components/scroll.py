@@ -1,5 +1,3 @@
-from typing import Optional
-
 from arepy.engine.renderer import Rect
 from arepy.math import check_collision_point_rec
 
@@ -21,7 +19,7 @@ class ScrollView(Node):
         width: Unit,
         height: Unit,
         content: Node,
-        style: Optional[Style] = None,
+        style: Style | None = None,
         **kwargs,
     ):
         default_style = Style(width=width, height=height)
@@ -131,14 +129,25 @@ class ScrollView(Node):
         wheel = (
             wheel_scroll if wheel_scroll != 0 else runtime.input.get_mouse_wheel_delta()
         )
-        if wheel != 0 and max_scroll > 0:
-            old_scroll = self.scroll_y
-            self.scroll_y += wheel * self.scroll_speed
-            self.scroll_y = max(-max_scroll, min(0.0, self.scroll_y))
-            if self.scroll_y != old_scroll:
-                return True
+        return self.scroll_by(wheel) if wheel else False
 
-        return False
+    def scroll_by(self, wheel: float) -> bool:
+        """Scroll by wheel steps and allow a parent to take over at the limit."""
+        old_scroll = self.scroll_y
+        self.scroll_y += wheel * self.scroll_speed
+        self._clamp_scroll()
+        return self.scroll_y != old_scroll
+
+    def over_scrollbar(self, x: float) -> bool:
+        """Hit width includes the same thumb padding as a pointer press."""
+        return self._get_scroll_metrics()[2] > 0 and (
+            x
+            >= self.computed_x
+            + self.computed_width
+            - self.SCROLLBAR_WIDTH
+            - self.SCROLLBAR_PADDING
+            - 4
+        )
 
     def calculate_layout(self, parent_x, parent_y, parent_width, parent_height):
         if not self.style.visible:
