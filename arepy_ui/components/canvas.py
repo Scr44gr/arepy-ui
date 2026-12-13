@@ -2,7 +2,7 @@
 
 from typing import Callable, Optional
 
-from arepy.engine.renderer import Rect
+from arepy.engine.renderer import ArepyTexture, Rect
 from arepy.engine.renderer.renderer_2d import Renderer2D
 
 from ..core.node import Node
@@ -63,8 +63,8 @@ class Canvas(Node):
         self.state = state or {}
         self.cache = cache
         self.cache_key = cache_key
-        self._surface = None
-        self._owner = None
+        self._surface: Optional[ArepyTexture] = None
+        self._owner: Optional[Renderer2D] = None
         self._size = None
         self._painted = None
 
@@ -74,9 +74,9 @@ class Canvas(Node):
 
     def release_cache(self) -> None:
         """Release GPU storage while the owning render context is still alive."""
-        if self._surface is not None:
+        if self._surface is not None and self._owner is not None:
             self._owner.unload_texture(self._surface)
-            self._surface = self._owner = self._size = None
+        self._surface = self._owner = self._size = None
         self.invalidate()
 
     def _render_cached(self, renderer, rect):

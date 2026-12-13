@@ -917,20 +917,27 @@ class TestCursorSystem:
 
     def test_nonpickable_button_passes_cursor_and_tooltips_to_the_node_behind(self, mock_runtime, font_metrics):
         from arepy_ui.components.button import Button
-        from arepy_ui.core.types import CursorType
+        from arepy_ui.core.types import CursorType, Vector2
         from arepy_ui.manager import UIManager
 
         manager = UIManager()
         under = Node(style=Style(cursor=CursorType.POINTING_HAND))
+        under.tooltip = "Walk"
         under.pickable = False
         button = Button("Pause", on_click=lambda: None)
         button.tooltip = "Open menu"
         root = Node(children=[under, button])
         for node in (root, under, button):
             node.computed_width = node.computed_height = 100
-        assert manager._find_node_with_cursor(root, 30, 30) is button
+        manager._hovered_node = manager._find_node_with_cursor(root, 30, 30)
+        assert manager._hovered_node is button
+        manager._update_tooltip(Vector2(30, 30))
+        assert manager._tooltip_text == "Open menu"
         button.pickable = False
-        assert manager._find_node_with_cursor(root, 30, 30) is under
+        manager._hovered_node = manager._find_node_with_cursor(root, 30, 30)
+        assert manager._hovered_node is under
+        manager._update_tooltip(Vector2(30, 30))
+        assert manager._tooltip_text == "Walk"
 
     def test_apply_cursor_changes(self, mock_runtime):
         from arepy_ui.core.types import CursorType
@@ -969,7 +976,7 @@ class TestTooltipSystem:
 
         # Create node with tooltip
         node = Node()
-        node.tooltip = "Test tooltip"  # type: ignore
+        node.tooltip = "Test tooltip"
         manager._hovered_node = node
 
         manager._update_tooltip(Vector2(100, 100))
@@ -989,7 +996,7 @@ class TestTooltipSystem:
         manager._tooltip_delay = 0.1
 
         node1 = Node()
-        node1.tooltip = "Tooltip 1"  # type: ignore
+        node1.tooltip = "Tooltip 1"
         manager._hovered_node = node1
 
         manager._update_tooltip(Vector2(100, 100))
@@ -998,7 +1005,7 @@ class TestTooltipSystem:
 
         # Change to new tooltip
         node2 = Node()
-        node2.tooltip = "Tooltip 2"  # type: ignore
+        node2.tooltip = "Tooltip 2"
         manager._hovered_node = node2
 
         manager._update_tooltip(Vector2(100, 100))
@@ -1014,7 +1021,7 @@ class TestTooltipSystem:
         manager = UIManager()
 
         node = Node()
-        node.tooltip = "Test"  # type: ignore
+        node.tooltip = "Test"
         manager._hovered_node = node
         manager._tooltip_delay = 0.1
 
@@ -1466,7 +1473,9 @@ def test_debug_ids_include_modals_and_respect_snapshot_limit(mock_runtime):
     manager.show_modal(Node(id="close"))
     partial = manager.debug_snapshot(max_nodes=3)
     assert partial["truncated"] and not partial["issues"]
-    control = partial["nodes"][1]
+    nodes = partial["nodes"]
+    assert isinstance(nodes, list)
+    control = nodes[1]
     assert control["role"] == "button" and control["label"] == "Close panel"
     assert control["clickable"] and control["pickable"]
     assert manager.debug_snapshot()["issues"] == [

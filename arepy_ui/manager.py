@@ -1004,13 +1004,7 @@ class UIManager:
 
     def _update_tooltip(self, mouse_pos: Vector2):
         """Update tooltip state based on hovered node."""
-        tooltip = None
-        if self._hovered_node:
-            hovered_node = cast(Any, self._hovered_node)
-            try:
-                tooltip = hovered_node.tooltip
-            except AttributeError:
-                tooltip = None
+        tooltip = self._hovered_node.tooltip if self._hovered_node is not None else None
 
         if tooltip:
             self._tooltip_pos = mouse_pos

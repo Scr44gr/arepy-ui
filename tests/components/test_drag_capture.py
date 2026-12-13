@@ -35,8 +35,8 @@ def scene(mock_runtime, monkeypatch):
     runtime = get_runtime()
     for attr in ("input", "display", "renderer"):
         monkeypatch.setattr(runtime, "_" + attr, getattr(mock_runtime, attr))
-    runtime.input.is_key_pressed.return_value = False
-    runtime.display.is_window_focused.return_value = True
+    mock_runtime.input.is_key_pressed.return_value = False
+    mock_runtime.display.is_window_focused.return_value = True
     drag = Draggable(
         Node(style=fixed(2, 4, 20, 20)),
         "apple",
@@ -58,7 +58,7 @@ def scene(mock_runtime, monkeypatch):
     manager.set_root(Node(style=fixed(0, 0, 600, 400), children=[zone, drag]))
 
     def frame(x, y, action):
-        device = runtime.input
+        device = mock_runtime.input
         device.get_mouse_position.return_value = (x, y)
         device.is_mouse_button_pressed.return_value = action == "press"
         device.is_mouse_button_down.return_value = action in ("press", "hold")
@@ -114,7 +114,7 @@ def test_last_sample_outside_target_does_not_drop(scene):
     "interruption",
     ["cancel", "hide", "unmount", "root", "focus", "modal", "missing", "teardown"],
 )
-def test_abort_restores_child_target_and_overlay_once(scene, interruption):
+def test_abort_restores_child_target_and_overlay_once(scene, interruption, mock_runtime):
     manager, frame, drag, zone = scene
     frame(27, 44, "press")
     frame(115, 44, "hold")
@@ -131,7 +131,7 @@ def test_abort_restores_child_target_and_overlay_once(scene, interruption):
     elif interruption == "root":
         manager.set_root(Node())
     elif interruption == "focus":
-        get_runtime().display.is_window_focused.return_value = False
+        mock_runtime.display.is_window_focused.return_value = False
         frame(115, 44, "release")
     elif interruption == "modal":
         manager.show_modal(Node())
@@ -237,71 +237,76 @@ def test_sorting_accounts_for_extraction_and_visual_order(
     manager, frame, _, _ = scene
     zone = DropZone(style=fixed(0, 0, 120, 120), sortable=True)
     zone.style.flex_direction = FlexDirection.COLUMN if vertical else FlexDirection.ROW
-    for name in "ABC":
-        zone.add_child(
-            Draggable(Node(), name, style=Style(width=Unit.px(40), height=Unit.px(40)))
-        )
+    items = {
+        name: Draggable(Node(), name, style=Style(width=Unit.px(40), height=Unit.px(40)))
+        for name in "ABC"
+    }
+    for item in items.values():
+        zone.add_child(item)
     manager.set_root(zone)
     frame(10, 10, "press")
     point = (10, offset) if vertical else (offset, 10)
     frame(*point, "hold")
+    assert zone._indicator_rect is not None
     assert zone._indicator_rect[int(vertical)] == (offset - 3 if offset != 119 else 120)
     frame(*point, "release")
-    assert "".join(item.data for item in zone.children) == order
+    assert zone.children == [items[name] for name in order]
 
 
-def test_short_click_is_delivered_once_when_both_edges_arrive_together(scene):
+def test_short_click_is_delivered_once_when_both_edges_arrive_together(
+    scene, mock_runtime
+):
     manager, _, drag, _ = scene
-    runtime = get_runtime()
-    runtime.input.get_mouse_position.return_value = (27, 44)
-    runtime.input.is_mouse_button_pressed.return_value = True
-    runtime.input.is_mouse_button_released.return_value = True
+    mock_runtime.input.get_mouse_position.return_value = (27, 44)
+    mock_runtime.input.is_mouse_button_pressed.return_value = True
+    mock_runtime.input.is_mouse_button_released.return_value = True
     manager.update(0.016)
     drag.on_click.assert_called_once_with()
     assert manager._drag_source is None and not drag._is_pressed
 
 
-def test_unfocused_press_cannot_be_confirmed_on_refocus(scene):
+def test_unfocused_press_cannot_be_confirmed_on_refocus(scene, mock_runtime):
     manager, frame, drag, _ = scene
-    get_runtime().display.is_window_focused.return_value = False
+    mock_runtime.display.is_window_focused.return_value = False
     frame(27, 44, "press")
-    get_runtime().display.is_window_focused.return_value = True
+    mock_runtime.display.is_window_focused.return_value = True
     frame(27, 44, "release")
     drag.on_click.assert_not_called()
     assert manager._drag_source is None
 
 
-def test_unfocused_window_suppresses_clicks_and_modal_backdrop_but_ticks_timers(scene):
+def test_unfocused_window_suppresses_clicks_and_modal_backdrop_but_ticks_timers(
+    scene, mock_runtime
+):
     manager, frame, _, _ = scene
-    runtime = get_runtime()
     button = Node(style=fixed(200, 30))
     button.on_click = Mock()
     manager.root.add_child(button)
     frame(0, 0, "release")
     fired = Mock()
     manager.timers.after(0.01, fired)
-    runtime.display.is_window_focused.return_value = False
+    mock_runtime.display.is_window_focused.return_value = False
     frame(212, 43, "press")
     button.on_click.assert_not_called()
     fired.assert_called_once_with()
     manager.show_modal(Node(style=fixed()))
     frame(0, 0, "press")
     assert manager.has_modal
-    runtime.display.is_window_focused.return_value = True
+    mock_runtime.display.is_window_focused.return_value = True
     frame(0, 0, "press")
     assert not manager.has_modal
     frame(212, 43, "press")
     button.on_click.assert_called_once_with()
 
 
-def test_modal_reanchors_on_resize_during_capture(scene):
+def test_modal_reanchors_on_resize_during_capture(scene, mock_runtime):
     manager, frame, drag, _ = scene
     manager.root.children.remove(drag)
     modal = Node(style=fixed(0, 0, 280, 200), children=[drag])
     manager.show_modal(modal)
     frame(drag.computed_x + 5, drag.computed_y + 5, "press")
     frame(drag.computed_x + 20, drag.computed_y + 5, "hold")
-    get_runtime().display.get_window_size.return_value = (960, 720)
+    mock_runtime.display.get_window_size.return_value = (960, 720)
     frame(390, 300, "hold")
     assert (modal.computed_x, modal.computed_y) == (340, 260)
     assert (drag.computed_x, drag.computed_y) == (385, 295)

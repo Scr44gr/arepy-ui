@@ -19,6 +19,8 @@ from .types import (
 
 
 class Node:
+    tooltip: Optional[str] = None
+
     def __init__(
         self,
         style: Optional[Style] = None,
