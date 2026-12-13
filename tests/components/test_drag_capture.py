@@ -261,6 +261,22 @@ def test_unfocused_press_cannot_be_confirmed_on_refocus(scene):
     assert manager._drag_source is None
 
 
+def test_stale_close_does_not_close_the_current_modal_or_cancel_its_drag(scene):
+    manager, frame, drag, _ = scene
+    old = Node(style=fixed())
+    manager.root.children.remove(drag)
+    current = Node(style=fixed(0, 0, 250, 140), children=[drag])
+    manager.show_modal(old)
+    manager.show_modal(current)
+    frame(drag.computed_x + 5, drag.computed_y + 5, "press")
+    frame(drag.computed_x + 20, drag.computed_y + 5, "hold")
+    manager.close_modal(old)
+    manager.close_modal(old)
+    assert get_drag_state().source is drag and manager.has_modal
+    manager.close_modal()
+    assert get_drag_state().source is None and not manager.has_modal
+
+
 def test_scrollable_drop_target_scrolls_under_capture_and_ignores_track(scene):
     manager, frame, drag, zone = scene
     zone.style = fixed(0, 0, 200, 300)

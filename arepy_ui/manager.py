@@ -941,7 +941,7 @@ class UIManager:
                 self.cancel_drag()
             self._modals.remove(modal)
             self._release_tree(modal)
-        elif self._modals:
+        elif modal is None and self._modals:
             self.cancel_drag()
             self._release_tree(self._modals.pop())
 
