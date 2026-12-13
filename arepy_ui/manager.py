@@ -527,6 +527,17 @@ class UIManager:
 
         # Handle Input
         runtime = get_runtime()
+        if not runtime.display.is_window_focused():
+            # Keep layout and timers alive, but never dispatch a background
+            # click, a modal dismissal or a shortcut from another window.
+            self.is_input_captured = self._drag_source is not None
+            self.cancel_drag()
+            self._hovered_node = None
+            self._update_tooltip(self._tooltip_pos)
+            self._sync_window_size(runtime)
+            self.timers.update(dt)
+            self._flush_layout()
+            return
         self._handle_debug_shortcuts(runtime)
         # A captured pointer can move and release on a resize event. Resolve
         # the new grid and scale before hit testing that sample.
@@ -552,7 +563,7 @@ class UIManager:
         # Handle modal input first (modals block input to main UI)
         if self._drag_source is not None:
             active = self._modals[-1] if self._modals else self.root
-            if active is None or not runtime.display.is_window_focused():
+            if active is None:
                 self.cancel_drag()
             else:
                 self._drag_source._track_press(mouse_pos, active, wheel_scroll)

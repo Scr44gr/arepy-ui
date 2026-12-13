@@ -271,6 +271,29 @@ def test_unfocused_press_cannot_be_confirmed_on_refocus(scene):
     assert manager._drag_source is None
 
 
+def test_unfocused_window_suppresses_clicks_and_modal_backdrop_but_ticks_timers(scene):
+    manager, frame, _, _ = scene
+    runtime = get_runtime()
+    button = Node(style=fixed(200, 30))
+    button.on_click = Mock()
+    manager.root.add_child(button)
+    frame(0, 0, "release")
+    fired = Mock()
+    manager.timers.after(0.01, fired)
+    runtime.display.is_window_focused.return_value = False
+    frame(212, 43, "press")
+    button.on_click.assert_not_called()
+    fired.assert_called_once_with()
+    manager.show_modal(Node(style=fixed()))
+    frame(0, 0, "press")
+    assert manager.has_modal
+    runtime.display.is_window_focused.return_value = True
+    frame(0, 0, "press")
+    assert not manager.has_modal
+    frame(212, 43, "press")
+    button.on_click.assert_called_once_with()
+
+
 def test_modal_reanchors_on_resize_during_capture(scene):
     manager, frame, drag, _ = scene
     manager.root.children.remove(drag)
