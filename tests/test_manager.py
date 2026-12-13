@@ -915,6 +915,23 @@ class TestCursorSystem:
 
         assert result is node
 
+    def test_nonpickable_button_passes_cursor_and_tooltips_to_the_node_behind(self, mock_runtime, font_metrics):
+        from arepy_ui.components.button import Button
+        from arepy_ui.core.types import CursorType
+        from arepy_ui.manager import UIManager
+
+        manager = UIManager()
+        under = Node(style=Style(cursor=CursorType.POINTING_HAND))
+        under.pickable = False
+        button = Button("Pause", on_click=lambda: None)
+        button.tooltip = "Open menu"
+        root = Node(children=[under, button])
+        for node in (root, under, button):
+            node.computed_width = node.computed_height = 100
+        assert manager._find_node_with_cursor(root, 30, 30) is button
+        button.pickable = False
+        assert manager._find_node_with_cursor(root, 30, 30) is under
+
     def test_apply_cursor_changes(self, mock_runtime):
         from arepy_ui.core.types import CursorType
         from arepy_ui.manager import UIManager

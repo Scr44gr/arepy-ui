@@ -378,8 +378,18 @@ class Button(Node):
         for child in self.children:
             child.render()
 
+    def _leave_pointer(self) -> None:
+        if self.is_hovered:
+            self.is_hovered = False
+            self._is_pressed = False
+            if self.on_hover_exit:
+                self.on_hover_exit()
+
     def handle_input(self, mouse_pos, is_click, wheel_scroll: float = 0.0) -> bool:
         if not self.style.visible:
+            return False
+        if not self.pickable:
+            self._leave_pointer()
             return False
 
         runtime = get_runtime()
@@ -409,10 +419,6 @@ class Button(Node):
                 self.on_click()
                 return True
         else:
-            if self.is_hovered:
-                self.is_hovered = False
-                self._is_pressed = False
-                if self.on_hover_exit:
-                    self.on_hover_exit()
+            self._leave_pointer()
 
         return False

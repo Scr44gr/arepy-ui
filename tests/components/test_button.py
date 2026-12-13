@@ -151,3 +151,27 @@ class TestButton:
             btn.handle_input(Vector2(105, 20), is_click=False)
 
         assert btn.is_hovered is True
+
+    def test_disabling_pointer_input_releases_hover_and_passes_clicks_through(self, font_metrics):
+        from arepy_ui.components.button import Button
+        from arepy_ui.core.types import Vector2
+
+        clicked = MagicMock()
+        btn = Button(text="Pause", on_click=clicked)
+        btn.computed_width, btn.computed_height = 56, 78
+        btn.on_hover_exit = MagicMock(wraps=btn.on_hover_exit)
+        point = Vector2(32, 46)
+        with patch("arepy_ui.components.button.get_runtime") as runtime:
+            runtime.return_value.input.is_mouse_button_down.return_value = True
+            btn.handle_input(point, False)
+            assert btn.is_hovered and btn._is_pressed
+            btn.pickable = False
+            for _ in range(2):
+                assert not btn.handle_input(point, True)
+            btn.on_hover_exit.assert_called_once_with()
+            assert not btn.is_hovered and not btn._is_pressed
+            assert btn.style.background_color == btn.base_color
+            clicked.assert_not_called()
+            btn.pickable = True
+            assert btn.handle_input(point, True)
+            clicked.assert_called_once_with()

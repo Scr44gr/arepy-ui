@@ -868,8 +868,9 @@ class UIManager:
             if result and result.style.cursor is not None:
                 return result
 
-        # Return this node if it has a cursor or is pickable
-        if node.style.cursor is not None or node.pickable:
+        # A button supplies a hand cursor by default, even with picking off.
+        # Preserve explicitly styled cursor-only nodes and independent children.
+        if node.pickable or (node.style.cursor is not None and not isinstance(node, Button)):
             return node
 
         return None
